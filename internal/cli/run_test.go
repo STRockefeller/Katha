@@ -40,7 +40,7 @@ func fake(t *testing.T, v game.View) game.Command {
 }
 func inputFor(c game.Command) string {
 	if c.Action == game.CreateCharacter {
-		return c.Character.Name + "\n" + strings.Join(c.Character.Answers, "\n") + "\n"
+		return c.Character.Name + "\n" + strings.Join(c.Character.Answers, "\n") + "\n" + c.Character.Goal + "\n" + c.Character.Boundary + "\n"
 	}
 	if c.Action == game.Pass {
 		return "p\n"

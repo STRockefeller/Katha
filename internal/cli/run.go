@@ -330,7 +330,7 @@ func playWithClients(ctx context.Context, s *session.Session, t *terminal, path 
 			adapter = t
 		} else if session.IsModel(backend) {
 			cfg := s.PlayerConfig(v.PlayerID)
-			adapter = player.Model{Client: clientFor(v.PlayerID), Config: cfg.Generation, Instructions: cfg.Instructions, Scenario: s.Scenario(), State: s.Snapshot(), OwnPerspective: s.Perspective(v.PlayerID), DisableFormatRepair: !t.formatRepair, OnFormatRepair: func(code string) {
+			adapter = player.Model{Client: clientFor(v.PlayerID), Config: cfg.Generation, Instructions: cfg.Instructions, Scenario: s.Scenario(), State: s.Snapshot(), OwnPerspective: s.Perspective(v.PlayerID), DisableFormatRepair: !t.formatRepair, OnMemoryWarning: func(warning string) { fmt.Fprintln(t.out, warning) }, OnFormatRepair: func(code string) {
 				fmt.Fprintf(t.out, "LLM 正在補正輸出格式一次（%s），不重新創作已合法的故事。\n", code)
 			}, UpdatePerspective: func(p llm.Perspective) { perspective = p }, Observe: func(u llm.Usage) {
 				usage = u
@@ -427,6 +427,9 @@ func showOwnCharacter(s *session.Session, out io.Writer) {
 				continue
 			}
 			fmt.Fprintf(out, "\n你的私有角色資料：%s\n%s\n", role.Title, role.Background)
+			if c := state.Characters[i]; c.Goal != "" {
+				fmt.Fprintf(out, "你的私有目標：%s\n你的私有底線：%s\n", c.Goal, c.Boundary)
+			}
 			for j, answer := range state.Characters[i].Answers {
 				fmt.Fprintf(out, "%s\n%s\n", role.Prompts[j], answer)
 			}

@@ -26,6 +26,8 @@ func (Fake) Act(ctx context.Context, v game.View) (game.Command, error) {
 	case game.Setup:
 		c.Action = game.CreateCharacter
 		c.Character.Name = "測試角色 " + v.PlayerID
+		c.Character.Goal = "帶著自己的行李平安回去"
+		c.Character.Boundary = "不把同伴獨自留在危險中"
 		for _, prompt := range v.Role.Prompts {
 			c.Character.Answers = append(c.Character.Answers, "[假玩家] "+prompt+"：這段公開背景將在旅途中揭露。")
 		}

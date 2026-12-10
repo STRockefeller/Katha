@@ -41,22 +41,26 @@ type Player struct {
 
 // Character answers correspond one-to-one to the assigned role's prompts.
 type Character struct {
-	Name    string
-	Answers []string
+	Goal     string `json:",omitempty"`
+	Boundary string `json:",omitempty"`
+	Name     string
+	Answers  []string
 }
 type Command struct {
-	ID        string
-	Revision  uint64
-	PlayerID  string
-	Action    Action
-	Text      string
-	Character Character
+	PublicEntities []EntityMention `json:",omitempty"`
+	ID             string
+	Revision       uint64
+	PlayerID       string
+	Action         Action
+	Text           string
+	Character      Character
 }
 type Draw struct {
 	StageID, CardID string
 	Ending          bool
 }
 type Record struct {
+	PublicEntities                       []EntityMention `json:",omitempty"`
 	CommandID, PlayerID, StageID, CardID string
 	Action                               Action
 	Text                                 string
@@ -201,6 +205,7 @@ func (e *Engine) View() View {
 		if r.ID == s.Players[s.Actor].RoleID {
 			v.Role = r
 			v.Role.Prompts = slices.Clone(r.Prompts)
+			v.Role.PublicEntities = slices.Clone(r.PublicEntities)
 		}
 	}
 	switch s.Phase {
@@ -247,6 +252,9 @@ func (e *Engine) Apply(c Command) ([]Event, error) {
 	if c.PlayerID != v.PlayerID || !slices.Contains(v.Allowed, c.Action) {
 		return bad("wrong actor or action for phase")
 	}
+	if err := validateMemory(c, e.state); err != nil {
+		return bad(err.Error())
+	}
 	if c.Action == CreateCharacter {
 		if strings.TrimSpace(c.Character.Name) == "" || len(c.Character.Answers) != len(v.Role.Prompts) {
 			return bad("character requires a name and an answer per role prompt")
@@ -260,7 +268,7 @@ func (e *Engine) Apply(c Command) ([]Event, error) {
 			return bad("character operation must not contain text")
 		}
 	} else {
-		if c.Character.Name != "" || len(c.Character.Answers) != 0 {
+		if c.Character.Name != "" || len(c.Character.Answers) != 0 || c.Character.Goal != "" || c.Character.Boundary != "" {
 			return bad("character data is only valid during setup")
 		}
 		if c.Action == Pass {
@@ -273,7 +281,7 @@ func (e *Engine) Apply(c Command) ([]Event, error) {
 	}
 	s := cloneState(e.state)
 	s.Revision++
-	record := Record{CommandID: c.ID, PlayerID: c.PlayerID, StageID: s.StageID, CardID: s.CardID, Action: c.Action, Text: c.Text, Character: Character{Name: c.Character.Name, Answers: slices.Clone(c.Character.Answers)}}
+	record := Record{CommandID: c.ID, PlayerID: c.PlayerID, StageID: s.StageID, CardID: s.CardID, Action: c.Action, Text: c.Text, Character: Character{Name: c.Character.Name, Answers: slices.Clone(c.Character.Answers), Goal: c.Character.Goal, Boundary: c.Character.Boundary}, PublicEntities: slices.Clone(c.PublicEntities)}
 	s.Records = append(s.Records, record)
 	events := []Event{{Kind: "operation_accepted", PlayerID: c.PlayerID, StageID: s.StageID, CardID: s.CardID}}
 	switch s.Phase {
@@ -372,6 +380,7 @@ func cloneScenario(s Scenario) Scenario {
 	s.Roles = slices.Clone(s.Roles)
 	for i := range s.Roles {
 		s.Roles[i].Prompts = slices.Clone(s.Roles[i].Prompts)
+		s.Roles[i].PublicEntities = slices.Clone(s.Roles[i].PublicEntities)
 	}
 	s.Cards = slices.Clone(s.Cards)
 	for i := range s.Cards {
@@ -395,6 +404,7 @@ func cloneState(s State) State {
 	s.Records = slices.Clone(s.Records)
 	for i := range s.Records {
 		s.Records[i].Character.Answers = slices.Clone(s.Records[i].Character.Answers)
+		s.Records[i].PublicEntities = slices.Clone(s.Records[i].PublicEntities)
 	}
 	return s
 }

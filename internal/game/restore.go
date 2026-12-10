@@ -51,7 +51,7 @@ func Restore(resource Scenario, saved State) (*Engine, error) {
 	e.state.Deck = append([]Draw(nil), saved.Deck...)
 	for i, record := range saved.Records {
 		_, err := e.Apply(Command{ID: record.CommandID, Revision: uint64(i), PlayerID: record.PlayerID,
-			Action: record.Action, Text: record.Text, Character: record.Character})
+			Action: record.Action, Text: record.Text, Character: record.Character, PublicEntities: record.PublicEntities})
 		if err != nil {
 			return nil, fmt.Errorf("restore records[%d]: %w", i, err)
 		}

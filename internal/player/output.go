@@ -18,16 +18,19 @@ type privateViews struct {
 	Players []llm.Opinion `json:"players"`
 }
 type outputCharacter struct {
-	Name    string   `json:"name"`
-	Answers []string `json:"answers"`
+	Name     string   `json:"name"`
+	Answers  []string `json:"answers"`
+	Goal     string   `json:"goal,omitempty"`
+	Boundary string   `json:"boundary,omitempty"`
 }
 
 // Keep private_views first, including in the sole complete example in prompts.
 type modelOutput struct {
-	PrivateViews *privateViews    `json:"private_views"`
-	Action       game.Action      `json:"action"`
-	Text         string           `json:"text,omitempty"`
-	Character    *outputCharacter `json:"character,omitempty"`
+	PrivateViews   *privateViews        `json:"private_views"`
+	Action         game.Action          `json:"action"`
+	Text           string               `json:"text,omitempty"`
+	Character      *outputCharacter     `json:"character,omitempty"`
+	PublicEntities []game.EntityMention `json:"entity_mentions,omitempty"`
 }
 type outputError struct {
 	code, message string
@@ -109,14 +112,14 @@ func decodeOutput(content string) (modelOutput, error) {
 }
 
 func validateAction(out modelOutput, v game.View, maxChars int) (game.Command, error) {
-	c := game.Command{Revision: v.Revision, PlayerID: v.PlayerID, Action: out.Action, Text: out.Text}
+	c := game.Command{Revision: v.Revision, PlayerID: v.PlayerID, Action: out.Action, Text: out.Text, PublicEntities: out.PublicEntities}
 	if !slices.Contains(v.Allowed, out.Action) {
 		return c, outputProblem("illegal_action", "LLM 提交了目前不允許的操作", false)
 	}
 	chars := utf8.RuneCountInString(c.Text)
 	if out.Character != nil {
-		c.Character = game.Character{Name: out.Character.Name, Answers: out.Character.Answers}
-		chars += utf8.RuneCountInString(c.Character.Name)
+		c.Character = game.Character{Name: out.Character.Name, Answers: out.Character.Answers, Goal: out.Character.Goal, Boundary: out.Character.Boundary}
+		chars += utf8.RuneCountInString(c.Character.Name) + utf8.RuneCountInString(c.Character.Goal) + utf8.RuneCountInString(c.Character.Boundary)
 		for _, a := range c.Character.Answers {
 			chars += utf8.RuneCountInString(a)
 		}
@@ -159,5 +162,15 @@ func validatePerspective(out modelOutput, v game.View, roster []string) (llm.Per
 	return p, nil
 }
 func sameStory(a, b game.Command) bool {
-	return a.Action == b.Action && a.Text == b.Text && a.Character.Name == b.Character.Name && slices.Equal(a.Character.Answers, b.Character.Answers)
+	return a.Action == b.Action && a.Text == b.Text && a.Character.Name == b.Character.Name && slices.Equal(a.Character.Answers, b.Character.Answers) && (a.Character.Goal == "" || a.Character.Goal == b.Character.Goal) && (a.Character.Boundary == "" || a.Character.Boundary == b.Character.Boundary)
+}
+
+func validateOutputMemory(c game.Command, s game.State) error {
+	if c.Action == game.CreateCharacter && (strings.TrimSpace(c.Character.Goal) == "" || strings.TrimSpace(c.Character.Boundary) == "") {
+		return outputProblem("missing_private_stakes", "建角須提供 character.goal 與 character.boundary，各用一句具體描述", true)
+	}
+	if err := game.ValidateMemory(c, s); err != nil {
+		return outputProblem("invalid_memory", err.Error(), true)
+	}
+	return nil
 }

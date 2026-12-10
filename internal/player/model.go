@@ -21,6 +21,7 @@ type Model struct {
 	UpdatePerspective   func(llm.Perspective)
 	DisableFormatRepair bool
 	OnFormatRepair      func(string)
+	OnMemoryWarning     func(string)
 }
 type publicPlayer struct {
 	Facts string `json:"public_facts,omitempty"`
@@ -28,10 +29,12 @@ type publicPlayer struct {
 	Name  string `json:"name"`
 }
 type publicRecord struct {
-	PlayerID string      `json:"player_id"`
-	Action   game.Action `json:"action"`
-	Question string      `json:"question,omitempty"`
-	Text     string      `json:"text,omitempty"`
+	Revision    uint64      `json:"revision"`
+	SpeakerName string      `json:"speaker_name"`
+	PlayerID    string      `json:"player_id"`
+	Action      game.Action `json:"action"`
+	Question    string      `json:"question,omitempty"`
+	Text        string      `json:"text,omitempty"`
 }
 type followUpTarget struct {
 	PlayerID string `json:"player_id"`
@@ -88,11 +91,16 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		}
 	}
 	var records []publicRecord
-	for _, r := range m.State.Records {
+	for revision, r := range m.State.Records {
 		if r.Action == game.CreateCharacter {
 			continue
 		}
-		item := publicRecord{PlayerID: r.PlayerID, Action: r.Action, Text: r.Text}
+		item := publicRecord{Revision: uint64(revision), PlayerID: r.PlayerID, Action: r.Action, Text: r.Text}
+		for _, p := range seated {
+			if p.ID == r.PlayerID {
+				item.SpeakerName = p.Name
+			}
+		}
 		if r.Action == game.AnswerQuestion {
 			for _, c := range m.Scenario.Cards {
 				if c.ID == r.CardID {
@@ -106,7 +114,7 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		records = append(records, item)
 	}
 	var target *followUpTarget
-	if v.Phase == game.FollowUp {
+	if v.Phase == game.FollowUp || v.Phase == game.Reply {
 		p := m.State.Players[m.State.Answerer]
 		target = &followUpTarget{PlayerID: p.ID, Name: m.State.Characters[m.State.Answerer].Name}
 		for i := len(records) - 1; i >= 0; i-- {
@@ -117,24 +125,47 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 			}
 		}
 	}
+	var questioner *publicPlayer
+	if v.Phase == game.Reply {
+		for i := len(records) - 1; i >= 0; i-- {
+			if records[i].Action == game.Ask {
+				for _, p := range seated {
+					if p.ID == records[i].PlayerID {
+						copy := p
+						questioner = &copy
+					}
+				}
+				break
+			}
+		}
+	}
+	anchor := struct {
+		PlayerID string `json:"player_id"`
+		Name     string `json:"name"`
+		Goal     string `json:"private_goal"`
+		Boundary string `json:"private_boundary"`
+	}{v.PlayerID, own.Name, own.Goal, own.Boundary}
 	input, err := json.Marshal(struct {
-		Revision       uint64          `json:"revision"`
-		Title          string          `json:"title"`
-		Premise        string          `json:"premise"`
-		Players        []publicPlayer  `json:"players"`
-		Records        []publicRecord  `json:"accepted_story"`
-		PlayerID       string          `json:"current_player"`
-		Role           game.Role       `json:"current_role"`
-		Phase          game.Phase      `json:"phase"`
-		Prompt         string          `json:"prompt"`
-		Allowed        []game.Action   `json:"allowed_actions"`
-		OwnCharacter   game.Character  `json:"own_character"`
-		OwnPersona     game.Persona    `json:"own_persona"`
-		CoreSubject    string          `json:"core_subject"`
-		OwnPerspective llm.Perspective `json:"own_perspective"`
-		FollowUpTarget *followUpTarget `json:"follow_up_target,omitempty"`
-		TurnGuidance   string          `json:"turn_guidance"`
-	}{v.Revision, m.Scenario.Title, m.Scenario.Premise, seated, records, v.PlayerID, v.Role, v.Phase, v.Prompt, v.Allowed, own, persona, m.Scenario.Focus, m.OwnPerspective, target, turnGuidance(v)})
+		Revision       uint64              `json:"revision"`
+		Title          string              `json:"title"`
+		Premise        string              `json:"premise"`
+		Players        []publicPlayer      `json:"players"`
+		Records        []publicRecord      `json:"accepted_story"`
+		PlayerID       string              `json:"current_player"`
+		Phase          game.Phase          `json:"phase"`
+		Prompt         string              `json:"prompt"`
+		Allowed        []game.Action       `json:"allowed_actions"`
+		CoreSubject    string              `json:"core_subject"`
+		OwnPerspective llm.Perspective     `json:"own_perspective"`
+		FollowUpTarget *followUpTarget     `json:"follow_up_target,omitempty"`
+		PublicEntities []game.PublicEntity `json:"public_entity_ledger"`
+		Questioner     *publicPlayer       `json:"questioner,omitempty"`
+		Role           game.Role           `json:"current_role"`
+		OwnCharacter   game.Character      `json:"own_character"`
+		OwnPersona     game.Persona        `json:"own_persona"`
+		IdentityAnchor any                 `json:"identity_anchor"`
+		TurnGuidance   string              `json:"turn_guidance"`
+	}{v.Revision, m.Scenario.Title, m.Scenario.Premise, seated, records, v.PlayerID, v.Phase, v.Prompt, v.Allowed, m.Scenario.Focus, m.OwnPerspective, target, game.PublicKnowledge(m.Scenario, m.State), questioner, v.Role, own, persona, anchor, turnGuidance(v)})
 	if err != nil {
 		return empty, err
 	}
@@ -163,6 +194,9 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 	}
 	out, problem := decodeOutput(result.Content)
 	command, actionErr := validateAction(out, v, m.Config.MaxOutputChars)
+	if actionErr == nil {
+		command = m.filterEntityMentions(command)
+	}
 	var locked *game.Command
 	if actionErr == nil {
 		copy := command
@@ -172,6 +206,9 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		problem = actionErr
 	}
 	var perspective llm.Perspective
+	if problem == nil {
+		problem = validateOutputMemory(command, m.State)
+	}
 	if problem == nil {
 		perspective, problem = validatePerspective(out, v, roster)
 	}
@@ -184,7 +221,7 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		if out.Action != "" && actionErr != nil {
 			return empty, actionErr
 		}
-		repairMessages := append(append([]llm.Message(nil), messages...), llm.Message{Role: "assistant", Content: result.Content}, llm.Message{Role: "user", Content: fmt.Sprintf("上一個輸出未接受，驗證錯誤：%s。請依 system 的完整 JSON 範例修正一次；保留原有 action、text、character 的合法內容，僅修正格式或補齊 private_views，不新增事件、不改寫故事。只回傳一個完整 JSON 物件。", problem)})
+		repairMessages := append(append([]llm.Message(nil), messages...), llm.Message{Role: "assistant", Content: result.Content}, llm.Message{Role: "user", Content: fmt.Sprintf("上一個輸出未接受，驗證錯誤：%s。請依 system 的完整 JSON 範例修正一次；保留原有 action、text、character 的合法內容，僅修正格式、補齊 private_views、依既有答案補齊 character.goal／boundary，或修正 entity_mentions 的來源欄位；不新增事件、不改寫正文或初始答案。只回傳一個完整 JSON 物件。", problem)})
 		if messageBytes(repairMessages) > m.Config.MaxInputBytes {
 			return empty, fmt.Errorf("%w；格式補正會超出 max_input_bytes，未額外呼叫 API", problem)
 		}
@@ -206,8 +243,12 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		if err != nil {
 			return empty, err
 		}
+		command = m.filterEntityMentions(command)
 		if locked != nil && !sameStory(*locked, command) {
 			return empty, outputProblem("repair_changed_story", "格式補正改寫了原有故事，未接受此操作", false)
+		}
+		if err = validateOutputMemory(command, m.State); err != nil {
+			return empty, fmt.Errorf("一次格式補正後仍無效: %w", err)
 		}
 		perspective, err = validatePerspective(out, v, roster)
 		if err != nil {
@@ -225,4 +266,33 @@ func messageBytes(messages []llm.Message) int {
 		size += len(msg.Content)
 	}
 	return size
+}
+
+// An optional citation must never corrupt public memory or block otherwise
+// valid speech. Core Apply remains strict; only valid annotations reach it.
+func (m Model) filterEntityMentions(c game.Command) game.Command {
+	if len(c.PublicEntities) == 0 {
+		return c
+	}
+	original := c.PublicEntities
+	c.PublicEntities = nil
+	// A malformed private character is handled by normal validation/repair.
+	if game.ValidateMemory(c, m.State) != nil {
+		c.PublicEntities = original
+		return c
+	}
+	for _, entry := range original {
+		if len(c.PublicEntities) >= 8 {
+			break
+		}
+		candidate := c
+		candidate.PublicEntities = []game.EntityMention{entry}
+		if game.ValidateMemory(candidate, m.State) == nil {
+			c.PublicEntities = append(c.PublicEntities, entry)
+		}
+	}
+	if dropped := len(original) - len(c.PublicEntities); dropped > 0 && m.OnMemoryWarning != nil {
+		m.OnMemoryWarning(fmt.Sprintf("已忽略 %d 筆無有效公開來源或格式不合法的歸屬註記，不改寫正文。", dropped))
+	}
+	return c
 }

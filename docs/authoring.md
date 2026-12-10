@@ -193,3 +193,28 @@ python .tmp/playtest-20261210/metrics.py
 ```powershell
 go run ./cmd/katha new -scenario docs/examples/scenario.yaml -personas docs/examples/personas.yaml -config userdata/configs/localllm.yaml -human-seat 0 -seed 404 -auto-advance -save saves/tension-404.json
 ```
+
+## 2026-12-11 角色記憶與歸屬實測
+
+新增的私有目標與底線是建角基準，與初始答案分開保存，只有本人可讀。真人建角會多兩個輸入；LLM 在 character.goal／boundary 提供。舊存檔仍可讀，欄位缺省保持空白，不自動猜測。公開人物／物件則由劇本 roles.public_entities 或公開發言的 entity_mentions 建立來源記錄；清單只從已接受的公開資料重建。詳見[公開關聯格式](scenario-format.md#公開人物與物件的關聯)與[個人目標與底線](personas.md#個人目標與底線)。
+
+提示順序改為先提供完整共同故事、發言者姓名與 revision、公開歸屬清單及問者，再提供本人角色、初始答案、性格、identity_anchor 與當前任務。回應追問同時標示問者與原回答者。private_goal／private_boundary 不放進公開玩家名單，公開匯出也不包含它們。後來的轉述不會自動覆蓋先前的關聯，同名人物／物件與多名玩家有關時只標示 multiple_players，保留歧義，不自行判定誰對誰錯。
+
+沿用本地 Gemma-4-E4B 衍生 Q4_K_M 模型、temperature 0.8、max_tokens 2048，API 為 127.0.0.1:8081/v1。針對前一天的星盤混淆案例重播原有公開歷史：夏荷的目標是老金，而古銅星盤與江有關。為測試資料結構，測試程式人工補上這兩筆有原句來源的關聯，以及本人的目標／底線；這些是受控標註，不代表模型已能自動從舊存檔抽取正確記憶。其他玩家的私有目標使用測試標記，請求送出前確認不含這些標記。
+
+結果如下：
+
+- 舊提示的對照仍把江的家族動機接成自己的。
+- 同一份結構資料分別放在輸入前端或尾端，模型仍常用「我們家族」「我表哥」接續他人的故事。曾有一次文字指出星盤是江的，但輸出格式未通過，不算成功操作。
+- 初版輸入、輸出欄位名稱過於相近，模型會把整份來源清單照抄到輸出。因此已分成輸入 public_entity_ledger、輸出 entity_mentions，且建角階段不要求公開記錄。
+- 新局 seed 606 在改正建角格式後，成功建立三名角色並持久保存各自目標、底線。之後能接受一段正文及兩筆有原句的註記，但仍把「四十分鐘的航程」分成 object，顯示原句驗證不能保證語意分類正確。
+- 無有效來源的可選註記會被丟棄、顯示警告並保留合法正文；不另為註記呼叫模型。規則核心仍嚴格拒絕直接提交的無效註記。整份 JSON 型別錯誤或其他必要欄位錯誤仍可能需要格式補正。
+- 最後繼續測試時，第一個追問連續兩次選 ask 卻沒給 text，已按設定停止。存檔停在 revision 4／follow_up，沒有宣稱完成整局，也沒有為取得漂亮結果無限重試。
+
+這些結果確認了保存、隔離與來源追溯的程式行為；沒有證明提示順序足以解決這個本地模型的語意混淆。前後順序的樣本少、生成未固定 sampling seed，也不作統計上的優劣結論。後續換模型可沿用此結構重測，不需要把其他人的私有資料交給模型。
+
+測試材料在不受版控的 `.tmp/identity-20261211/`：control、front／tail、v2／v3 的請求與原始回應、probe 程式，以及 game-606.json 與各次 CLI 日誌。請求及完整存檔包含私有資料，只供本人除錯。原始歷史存檔未被改寫；測試不呼叫雲端服務。若要繼續未完成局：
+
+```powershell
+go run ./cmd/katha resume -save .tmp/identity-20261211/game-606.json
+```

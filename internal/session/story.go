@@ -48,5 +48,19 @@ func Story(cp Checkpoint) string {
 			fmt.Fprintf(&out, "%s\n\n", r.Text)
 		}
 	}
+	if ledger := game.PublicKnowledge(cp.Scenario, cp.State); len(ledger) > 0 {
+		fmt.Fprint(&out, "## 公開人物與物件記錄\n\n")
+		for _, entry := range ledger {
+			source := "劇本公開設定"
+			if entry.Source == "utterance" {
+				source = fmt.Sprintf("發言 #%d，%s", entry.SourceRevision+1, entry.SpeakerID)
+			}
+			note := ""
+			if entry.MultiplePlayers {
+				note = "；同名項目有多位玩家關聯，尚未裁定"
+			}
+			fmt.Fprintf(&out, "- %s｜%s｜關聯 %s｜%s｜%s%s\n  原文：%s\n", entry.Name, entry.Kind, entry.PlayerID, entry.Relation, source, note, entry.Evidence)
+		}
+	}
 	return out.String()
 }

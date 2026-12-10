@@ -18,6 +18,8 @@ func TestPrivateSetupIsolationAndFollowUpTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.Roles[0].PublicEntities = nil
+	s.Roles[2].PublicEntities = nil
 	s.Roles[0].Title = "PRIVATE_A_ROLE"
 	s.Roles[2].Title = "PRIVATE_C_ROLE"
 	s.Roles[0].Background = "PRIVATE_A_BACKGROUND"
@@ -47,7 +49,7 @@ func TestPrivateSetupIsolationAndFollowUpTarget(t *testing.T) {
 	}
 	for e.View().Phase == game.Setup {
 		v := e.View()
-		c := game.Command{ID: fmt.Sprint(v.Revision), Revision: v.Revision, PlayerID: v.PlayerID, Action: game.CreateCharacter, Character: game.Character{Name: "Name-" + v.PlayerID}}
+		c := game.Command{ID: fmt.Sprint(v.Revision), Revision: v.Revision, PlayerID: v.PlayerID, Action: game.CreateCharacter, Character: game.Character{Name: "Name-" + v.PlayerID, Goal: "PRIVATE_" + v.PlayerID + "_GOAL", Boundary: "PRIVATE_" + v.PlayerID + "_BOUNDARY"}}
 		for range v.Role.Prompts {
 			c.Character.Answers = append(c.Character.Answers, "PRIVATE_"+v.PlayerID+"_ANSWER")
 		}
@@ -72,12 +74,12 @@ func TestPrivateSetupIsolationAndFollowUpTarget(t *testing.T) {
 		},
 		Client: generator(func(ctx context.Context, r llm.Request) (llm.Result, error) {
 			input := r.Messages[1].Content
-			for _, secret := range []string{"PRIVATE_a_ANSWER", "PRIVATE_c_ANSWER", "PRIVATE_A_ROLE", "PRIVATE_C_ROLE", "PRIVATE_A_BACKGROUND", "PRIVATE_C_BACKGROUND", "PRIVATE_a_TRAITS", "PRIVATE_c_TRAITS", "PRIVATE_A_PROMPT", "PRIVATE_C_PROMPT"} {
+			for _, secret := range []string{"PRIVATE_a_GOAL", "PRIVATE_c_GOAL", "PRIVATE_a_BOUNDARY", "PRIVATE_c_BOUNDARY", "PRIVATE_a_ANSWER", "PRIVATE_c_ANSWER", "PRIVATE_A_ROLE", "PRIVATE_C_ROLE", "PRIVATE_A_BACKGROUND", "PRIVATE_C_BACKGROUND", "PRIVATE_a_TRAITS", "PRIVATE_c_TRAITS", "PRIVATE_A_PROMPT", "PRIVATE_C_PROMPT"} {
 				if strings.Contains(input, secret) {
 					t.Fatalf("leaked %s", secret)
 				}
 			}
-			for _, visible := range []string{"PUBLIC_A_APPEARANCE_JOB", "PUBLIC_C_APPEARANCE_JOB", "PRIVATE_b_ANSWER", "Name-a", "Name-b", "Name-c", "ONLY_B_CORE_VIEW", "ONLY_B_VIEW_A", public, "PRIVATE_b_TRAITS"} {
+			for _, visible := range []string{"PUBLIC_A_APPEARANCE_JOB", "PUBLIC_C_APPEARANCE_JOB", "PRIVATE_b_GOAL", "PRIVATE_b_BOUNDARY", "PRIVATE_b_ANSWER", "Name-a", "Name-b", "Name-c", "ONLY_B_CORE_VIEW", "ONLY_B_VIEW_A", public, "PRIVATE_b_TRAITS"} {
 				if !strings.Contains(input, visible) {
 					t.Fatalf("missing %s", visible)
 				}

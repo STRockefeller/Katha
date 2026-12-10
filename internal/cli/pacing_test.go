@@ -58,6 +58,11 @@ func TestPublicExportOmitsPrivateSetup(t *testing.T) {
 		if record.Action != game.CreateCharacter {
 			continue
 		}
+		for _, secret := range []string{record.Character.Goal, record.Character.Boundary} {
+			if secret != "" && bytes.Contains(data, []byte(secret)) {
+				t.Fatal("private goal/boundary leaked to public export")
+			}
+		}
 		for _, answer := range record.Character.Answers {
 			if bytes.Contains(data, []byte(answer)) {
 				t.Fatal("initial questionnaire leaked to public export")

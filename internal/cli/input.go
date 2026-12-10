@@ -115,6 +115,14 @@ func (t *terminal) Act(ctx context.Context, v game.View) (game.Command, error) {
 			}
 			c.Character.Answers = append(c.Character.Answers, a)
 		}
+		c.Character.Goal, err = t.text(ctx, "私有目標（具體想保住誰或什麼） > ")
+		if err != nil {
+			return c, err
+		}
+		c.Character.Boundary, err = t.text(ctx, "私有底線（不願付出的代價） > ")
+		if err != nil {
+			return c, err
+		}
 	case game.FollowUp:
 		menu := "追問 [a]／略過 [p] > "
 		if slices.Contains(v.Allowed, game.Supplement) {

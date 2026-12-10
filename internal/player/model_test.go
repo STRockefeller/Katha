@@ -39,7 +39,7 @@ func content(c game.Command) string {
 	}
 	v["private_views"] = map[string]any{"core": "我對船長仍抱有疑慮。", "players": others}
 	if c.Action == game.CreateCharacter {
-		v["character"] = map[string]any{"name": c.Character.Name, "answers": c.Character.Answers}
+		v["character"] = map[string]any{"name": c.Character.Name, "answers": c.Character.Answers, "goal": c.Character.Goal, "boundary": c.Character.Boundary}
 	} else if c.Action != game.Pass {
 		v["text"] = c.Text
 	}

@@ -24,6 +24,7 @@ type PlayerLimits struct {
 	Max int `yaml:"max"`
 }
 type Role struct {
+	PublicEntities []RoleEntity `yaml:"public_entities,omitempty" json:",omitempty"`
 	// PublicFacts contains observable facts shared with all players. Background remains private for legacy saves.
 	PublicFacts string   `yaml:"public_facts,omitempty" json:",omitempty"`
 	ID          string   `yaml:"id"`
@@ -95,6 +96,9 @@ func (s Scenario) Validate() error {
 		roles[r.ID] = true
 		if err := required(p+".title", r.Title); err != nil {
 			return err
+		}
+		if err := validateRoleEntities(r); err != nil {
+			return invalid(p+".public_entities", err.Error())
 		}
 		if len(r.Prompts) == 0 {
 			return invalid(p+".prompts", "at least one prompt is required")
