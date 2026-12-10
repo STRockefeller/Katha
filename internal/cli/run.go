@@ -31,10 +31,13 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 		return err
 	}
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
-		fmt.Fprintln(out, "Katha\n  new     建立遊戲（真人＋DeepSeek 或假玩家）\n  resume  從 JSON 存檔繼續\n  export  匯出已接受的故事\n使用 <指令> -h 查看選項。輸入 /quit 或按 Ctrl+C 可離開。")
+		fmt.Fprintln(out, "Katha\n  new     建立遊戲（真人＋DeepSeek 或假玩家）\n  resume  從 JSON 存檔繼續\n  export  匯出已接受的故事\n  validate 檢查劇本、LLM 設定與性格池，不呼叫 API\n使用 <指令> -h 查看選項。輸入 /quit 或按 Ctrl+C 可離開。")
 		return nil
 	}
 	command := args[0]
+	if command == "validate" {
+		return validateResources(args[1:], out)
+	}
 	if command != "new" && command != "resume" && command != "export" {
 		return fmt.Errorf("unknown command %q", command)
 	}
@@ -44,14 +47,18 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 	autoAdvance := flags.Bool("auto-advance", false, "自動繼續段落，供批次或快速測試使用")
 	var resource *string
 	var count, human *int
+	var maxTurns *int
 	var seed *int64
 	var configPath, backend, model *string
+	var personaPath *string
 	if command == "new" {
 		resource = flags.String("scenario", "scenarios/last_voyage.yaml", "YAML 劇本路徑")
 		count = flags.Int("players", 0, "玩家數，0 使用劇本下限")
+		maxTurns = flags.Int("max-turns", llm.DefaultConfig().MaxTurns, "LLM 對局一般回合安全上限，須涵蓋劇本結局")
 		human = flags.Int("human-seat", 1, "真人座位，從 1 起算；0 為全假玩家")
 		seed = flags.Int64("seed", 0, "隨機種子；省略時每局隨機，指定值可重現")
-		configPath = flags.String("config", "", "玩家與 LLM 執行設定 YAML")
+		configPath = flags.String("config", "", "LLM 供應商與生成參數 YAML，不定義玩家")
+		personaPath = flags.String("personas", "", "可選的性格池 YAML，與 LLM 來源無關")
 		backend = flags.String("backend", session.Fake, "自動玩家：fake 或 deepseek")
 		model = flags.String("model", llm.DefaultConfig().Model, "DeepSeek 模型名稱")
 	}
@@ -99,28 +106,35 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 			return err
 		}
 		var configs []session.PlayerConfig
+		settings := llm.DefaultConfig()
+		controller := *backend
+		backendSet, modelSet := false, false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "backend" {
+				backendSet = true
+			}
+			if f.Name == "model" {
+				modelSet = true
+			}
+		})
 		if *configPath != "" {
-			conflict := ""
-			flags.Visit(func(f *flag.Flag) {
-				switch f.Name {
-				case "players", "human-seat", "backend", "model":
-					conflict = f.Name
-				}
-			})
-			if conflict != "" {
-				return fmt.Errorf("-config cannot be combined with -%s", conflict)
+			profile, loadErr := config.LoadFile(*configPath)
+			if loadErr != nil {
+				return loadErr
 			}
-			configs, err = config.LoadFile(*configPath)
-			if err != nil {
-				return err
+			settings = profile.Settings()
+			if !backendSet {
+				controller = profile.Provider
 			}
-		} else if *backend != session.Fake && *backend != session.DeepSeek {
+		}
+		if modelSet {
+			settings.Model = *model
+		}
+		settings.MaxTurns = *maxTurns
+		if controller != session.Fake && controller != session.DeepSeek {
 			return fmt.Errorf("backend must be fake or deepseek")
 		}
 		n := *count
-		if *configPath != "" {
-			n = len(configs)
-		}
 		if n == 0 {
 			n = spec.Players.Min
 		}
@@ -132,24 +146,24 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 		}
 		var seats []game.Player
 		for i := 0; i < n; i++ {
-			var cfg session.PlayerConfig
-			if *configPath != "" {
-				cfg = configs[i]
-			} else {
-				cfg = session.PlayerConfig{PlayerID: fmt.Sprintf("player-%d", i+1), Backend: *backend}
-				if *human == i+1 {
-					cfg.Backend = session.Manual
-				}
-				if cfg.Backend == session.DeepSeek {
-					cfg.Generation = llm.DefaultConfig()
-					cfg.Generation.Model = *model
-				}
+			cfg := session.PlayerConfig{PlayerID: fmt.Sprintf("player-%d", i+1), Backend: controller}
+			if *human == i+1 {
+				cfg.Backend = session.Manual
+			}
+			if cfg.Backend == session.DeepSeek {
+				cfg.Generation = settings
 			}
 			seats = append(seats, game.Player{ID: cfg.PlayerID, RoleID: cfg.RoleID, Human: cfg.Backend == session.Manual})
-			if *configPath != "" {
-				configs[i] = cfg
-			} else {
-				configs = append(configs, cfg)
+			configs = append(configs, cfg)
+		}
+		if *personaPath != "" {
+			pool, loadErr := config.LoadPersonasFile(*personaPath)
+			if loadErr != nil {
+				return loadErr
+			}
+			seats, err = game.AssignPersonas(seats, pool, *seed)
+			if err != nil {
+				return err
 			}
 		}
 		if hasModels(configs) {
@@ -270,6 +284,9 @@ func playWithClient(ctx context.Context, s *session.Session, t *terminal, path s
 		fmt.Fprintf(t.out, "\n[%s] %s\n", phaseLabel(v.Phase), name)
 		if s.Backend(v.PlayerID) == session.Manual && v.Phase == game.Setup {
 			fmt.Fprintf(t.out, "你的角色：%s\n%s\n", v.Role.Title, v.Role.Background)
+			if p := state.Players[state.Actor].Persona; p.ID != "" {
+				fmt.Fprintf(t.out, "你的基礎性格：%s\n%s\n", p.Title, p.Description)
+			}
 		}
 		if v.Prompt != "" {
 			fmt.Fprintln(t.out, v.Prompt)
@@ -355,6 +372,9 @@ func showOwnCharacter(s *session.Session, out io.Writer) {
 	for i, p := range state.Players {
 		if !p.Human || state.Characters[i].Name == "" {
 			continue
+		}
+		if p.Persona.ID != "" {
+			fmt.Fprintf(out, "\n你的基礎性格：%s\n%s\n", p.Persona.Title, p.Persona.Description)
 		}
 		for _, role := range resource.Roles {
 			if role.ID != p.RoleID {

@@ -1,0 +1,9 @@
+schema_version: 2
+provider: deepseek
+llm:
+  model: deepseek-flash
+  temperature: 0.8
+  max_tokens: 2048
+  timeout_seconds: 90
+  max_input_bytes: 128000
+  max_output_chars: 1200

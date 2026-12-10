@@ -12,7 +12,7 @@ import (
 
 func valid(t *testing.T) game.Scenario {
 	t.Helper()
-	s, err := scenario.LoadFile("../../scenarios/last_voyage.yaml")
+	s, err := scenario.LoadFile("../../docs/examples/scenario.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,7 +24,7 @@ type discardStore struct{}
 func (discardStore) Save(session.Checkpoint) error { return nil }
 func fixturePath(t *testing.T) string {
 	t.Helper()
-	p, err := filepath.Abs("../../scenarios/last_voyage.yaml")
+	p, err := filepath.Abs("../../docs/examples/scenario.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

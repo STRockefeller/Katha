@@ -1,49 +1,81 @@
-# LLM 執行設定 v1
+# LLM 設定 v2
 
-執行設定控制座位與生成方式，劇本 YAML 控制故事及規則。用 `new -config <path>` 載入，不能與 `-players`、`-human-seat`、`-backend` 或 `-model` 混用；可與 `-scenario`、`-save`、`-seed` 及 `-export` 搭配。
+LLM profile 描述「向哪個供應商、用哪種生成參數發出請求」，不描述「有幾個人、誰是真人、個性如何」。同一份 profile 可用於不同劇本、人數、真人座位與性格池。
 
-完整範例見 [configs/deepseek.yaml](../configs/deepseek.yaml)。檔案上限為 64 KiB，拒絕未知欄位、多份文件與不支援的格式版本。金鑰只能從 `DEEPSEEK_API_KEY` 環境變數讀取；沒有 `api_key` 設定欄位。
+## 完整範例
 
-## 共用 LLM 預設值
+```yaml
+schema_version: 2
+provider: deepseek
+llm:
+  model: deepseek-flash
+  temperature: 0.8
+  max_tokens: 2048
+  timeout_seconds: 90
+  max_input_bytes: 128000
+  max_output_chars: 1200
+```
 
-| llm 欄位 | 預設 | 意義 |
+可複製 [完整檔案](examples/llm.yaml) 到 `configs/deepseek.yaml`。本機 configs 目錄不受版控追蹤。使用 UTF-8，縮排用空白；上限 64 KiB，只接受一份 YAML 文件，未知欄位與重複鍵會被拒絕。
+
+## 欄位
+
+| 欄位 | 必要性／預設 | 限制與用途 |
 | --- | --- | --- |
-| model | deepseek-flash | DeepSeek 模型名稱，實際可用性由供應商決定 |
-| temperature | 0.8 | 0～2，允許 0 |
-| max_tokens | 2048 | 單次生成 token 上限，1～393216 |
-| timeout_seconds | 90 | 整次 HTTP 呼叫時限，1～600 秒 |
-| max_input_bytes | 128000 | system 與 user 訊息內容的 UTF-8 位元組合計上限，最高 4 MiB |
-| max_output_chars | 1200 | 正文或角色姓名與所有引導答案的 Unicode 字元合計上限，最高 20000 |
-| max_turns | 24 | 一般回合安全上限，1～1000；開局須足以涵蓋劇本最晚可能的結局 |
+| schema_version | 必填，2 | 舊版 1 需遷移 |
+| provider | 必填 | 目前只實作 deepseek 轉接層 |
+| llm | 可省略，套用程式預設 | 其中每個省略的欄位也各自使用預設 |
+| llm.model | deepseek-flash | 非空；實際支援哪些模型由供應商決定 |
+| llm.temperature | 0.8 | 0～2，0 是有效覆寫 |
+| llm.max_tokens | 2048 | 1～393216，單次生成 token 上限 |
+| llm.timeout_seconds | 90 | 1～600，包含讀取回應的 HTTP 呼叫時限 |
+| llm.max_input_bytes | 128000 | 1～4194304，system 與 user 訊息內容的 UTF-8 位元組合計 |
+| llm.max_output_chars | 1200 | 1～20000，故事正文，或角色姓名與引導答案合計字元數 |
 
-缺少欄位時使用預設值。max_input_bytes 是本地大小限制，不是精確 token 計算；模型自己的上下文限制仍可能先到。完整紀錄超出本地上限時會在送出前暫停，供應商拒絕過長上下文時也不推進遊戲。程式不截斷、不摘要，也不默默更換模型。
+max_input_bytes 不是精確的 token 數；模型的實際上下文限制仍可能先到。超限時暫停，不截斷或摘要。私有看法另外有合計 2000 字的限制，不占故事正文的 max_output_chars，但仍占 API 生成 token。
 
-## 每位玩家
+不要加入 players、human_seat、role_id、instructions、personas、max_turns 或 api_key。這些不是 profile 欄位：控制方式與回合上限使用開局參數；性格另寫 [性格池](personas.md)；角色背景與問答放 [劇本](scenario-format.md)。
 
-players 陣列定義座位 ID 與玩家類型，發言順序另外隨機決定並保存。id 必須非空且唯一；backend 可為 manual、fake、deepseek，最多一名 manual。role_id 可明確指定角色；省略時從剩餘角色中隨機分配。人數須符合劇本限制，範例故意不固定角色。
+目前每局所有新建 LLM 座位使用同一份有效 profile。未來新增其他供應商轉接層時，只需更換 provider/model profile；劇本、性格池與玩家數設定不需要依供應商改寫。這不代表目前已支援其他供應商。
 
-deepseek 玩家可另指定 model、temperature、max_tokens，覆寫共用預設；instructions 為該玩家的額外演繹指示。0 溫度有效；max_tokens 省略或為 0 時繼承共用值。每個玩家的完整有效設定會保存於本局存檔。修改原設定檔只影響新局。
+## 使用與覆寫
 
-## 上下文與操作驗證
+```powershell
+# 一名真人，其餘使用此 profile
+go run ./cmd/katha new -config configs/deepseek.yaml -players 3 -human-seat 1 -scenario scenarios/my-story.yaml -save saves/mixed.json
+# 全 AI，不需改 profile
+go run ./cmd/katha new -config configs/deepseek.yaml -players 3 -human-seat 0 -scenario scenarios/my-story.yaml -save saves/all-ai.json
+# 開局時指定另一個模型
+go run ./cmd/katha new -config configs/deepseek.yaml -model deepseek-flash -scenario scenarios/my-story.yaml -save saves/other.json
+# 回合上限屬於這局遊戲
+go run ./cmd/katha validate -config configs/deepseek.yaml -scenario scenarios/my-story.yaml -max-turns 30
+```
 
-每次生成提供世界觀、自己的角色位置與背景、自己的初始問答、自己的私有看法、所有玩家名字、完整公開發言、目前問題與合法操作。其他人的角色背景、初始問答及私有看法不送給模型。角色指示放在 system 訊息，角色資料與公開發言放在 user 訊息的 JSON 中；未抽卡牌、實際牌序、存檔雜湊與 API 金鑰同樣排除。
+明確的 -model 覆寫 YAML 模型；-backend fake 可保留檔案供離線測試，但不會呼叫模型。省略 -backend 時，提供 profile 就用其 provider，沒有 profile 就用假玩家。人數仍受劇本 min/max 限制。
 
-追問上下文另附 follow_up_target，明確列出剛才回答者的 ID、姓名、公開問題與公開回答。模型必須針對這份回答發問，不能把自己的過去安在對方身上。新規則只允許下一順位玩家 ask 或 pass，一次為限；舊局保留既有 supplement 相容性。
+## API 金鑰與錯誤處理
 
-每次 LLM 行動前，以最新公開紀錄更新對核心人物／事物及每位其他玩家的主觀看法。回應必須帶 private_views，包含 core 與每位其他玩家的 player_id／opinion；看法合計最多2000字。它們是簡短的態度與猜測，不是推理過程或世界事實。初次資訊不足時可記為尚待觀察。
+DeepSeek 金鑰由啟動程序的 DEEPSEEK_API_KEY 環境變數取得，不寫入 YAML、存檔或故事。具體設定方式見 [README](../README.md)。串接使用 [DeepSeek 官方 Chat Completions API](https://api-docs.deepseek.com/api/create-chat-completion/)，非串流、JSON Output，並關閉 thinking。
 
-更新後看法與本次合法操作在同一次生成回應中產生、同一次存檔提交，不額外呼叫全體玩家。保存 through_revision 標記該玩家發言前已讀的版本，下一次輪到他時補上期間所有新公開發言。角色可以在公開回答中有意揭露自己的背景；未揭露資料不會自動朗讀給其他角色。
+每次只呼叫有權發言的玩家。逾時、拒答、空白、未完整結束、格式錯誤或越權操作，都保留目前回合。retry 代表再次生成，可能再次計費；不做背景自動重試。存檔失敗時，retry 只重寫同一份候選回答與用量，不再呼叫模型。
 
-使用 Chat Completions、JSON Output、非串流模式，並明確關閉 thinking。參數及支援模型依 [DeepSeek 官方文件](https://api-docs.deepseek.com/api/create-chat-completion/) 核對。
+CLI 顯示 API 可取得的用量及耗時。已接受操作的模型與用量保存於 generations；失敗嘗試的用量只顯示，不記成已接受故事。保存的有效參數是本局快照，resume 不重新讀取 profile。
 
-模型只能回傳目前允許的操作 JSON。程式驗證操作、空白、欄位、角色答案數量及長度，再由遊戲核心驗證狀態轉移。未完整結束、拒答或無效的回答不會存為故事。JSON Output 不能取代本地語意驗證。
+## 知識隔離
 
-## 用量、恢復與錯誤
+LLM 取得世界觀、自己的角色與性格、自己的初始問答與私有看法，以及所有人的姓名與公開發言。其他人的角色、性格、初始問答及看法不會送入。每次發言前，以最新公開發言更新對核心與他人的看法，與本次操作一起生成並保存。
 
-API 回應可取得的輸入／輸出 token 數與耗時會顯示於 CLI。成功接受的操作會在存檔 generations 中保存命令 ID、玩家、供應商、模型及用量；它們與操作本身在同一次存檔提交。無效／失敗嘗試的可用用量僅顯示在 CLI，不會被記成已接受操作；供應商仍可能對這些嘗試計費。
+追問資料明確標示被追問者與其剛才的公開回答。初始私有資訊只有在玩家自行公開說出後，才成為別人可用的發言紀錄。完整存檔不能直接當 LLM 輸入。
 
-逾時、HTTP 錯誤、拒答與格式錯誤不會重抽卡或消耗發言機會。retry 是使用者明確要求的重新呼叫，不做背景自動重試。存檔寫入失敗時保留候選回答及用量，retry 只寫入同一份候選結果。
+## 從舊版遷移
 
-存檔包含有效生成設定，以及逐角色保存的私有看法，不含 API 金鑰、供應商原始錯誤本文、推理內容或原始 HTTP 回應。它是完整內部存檔，包含各角色初始問答，不能直接當作某個玩家的輸入。公開匯出排除初始問答、角色背景與私有看法。恢復時只重播已接受操作來驗證狀態，不呼叫模型；繼續到尚未回答的 LLM 操作才生成新內容。舊版存檔仍可載入，既有順序與回合規則不改寫。
+舊版 schema_version: 1 把 llm、players、backend、instructions 混在同一檔。新程式會明確拒絕此格式，不會默默沿用其中的座位設定。
 
-整合測試以本機模擬 DeepSeek 驗證一名真人＋兩名 LLM、全 LLM、兩種結局、錯誤重試、存檔失敗與恢復。真實連線與故事品質需要使用自己的 API 金鑰實際試玩確認。
+1. 將模型參數搬到上面的 v2 profile，新增 provider: deepseek。
+2. 刪除整個 players 清單。以 -players 決定本局人數，以 -human-seat 決定真人／全 AI。
+3. 將通用的性格 instructions 改寫為獨立性格池的 description；不要搬入 persona 的是模型名稱或 backend。
+4. 與劇本密切相關的過去、角色關係或初始問題，放回劇本 roles.background／prompts，不要放入模型 profile。
+5. 將 llm.max_turns 移到開局的 -max-turns。
+6. 執行 validate，再使用新存檔開局。
+
+舊存檔仍可恢復，既有控制方式與演繹指示保留作為該局快照；移除的是個人 profile 的座位耦合，不是清除進行中遊戲的資料。

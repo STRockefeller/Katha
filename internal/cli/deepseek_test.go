@@ -58,7 +58,7 @@ func humanInput(c game.Command) string {
 }
 func fixtureResource(t *testing.T) string {
 	t.Helper()
-	p, err := filepath.Abs("../../scenarios/last_voyage.yaml")
+	p, err := filepath.Abs("../../docs/examples/scenario.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestHumanAndTwoLLMsCompleteHTTPGame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ps := []game.Player{{ID: "human", RoleID: "debtor", Human: true}, {ID: "llm-1", RoleID: "navigator"}, {ID: "llm-2", RoleID: "passenger"}}
+	ps := []game.Player{{ID: "player-1", RoleID: "debtor", Human: true}, {ID: "player-2", RoleID: "navigator"}, {ID: "player-3", RoleID: "passenger"}}
 	e, err := game.New(spec, ps, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestHumanAndTwoLLMsCompleteHTTPGame(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v.PlayerID == "human" {
+		if v.PlayerID == "player-1" {
 			input.WriteString(humanInput(c))
 		}
 		c.ID = fmt.Sprint(v.Revision)
@@ -155,7 +155,7 @@ func TestHumanAndTwoLLMsCompleteHTTPGame(t *testing.T) {
 		}
 	}
 	var out bytes.Buffer
-	args := []string{"new", "-scenario", fixtureResource(t), "-config", "../../configs/deepseek.yaml", "-save", save}
+	args := []string{"new", "-scenario", fixtureResource(t), "-config", "../../docs/examples/llm.yaml", "-save", save}
 	if err = runFastInternal(context.Background(), args, strings.NewReader(input.String()), &out, factory); err != nil {
 		t.Fatal(err, out.String())
 	}
@@ -170,7 +170,7 @@ func TestHumanAndTwoLLMsCompleteHTTPGame(t *testing.T) {
 		t.Fatal("missing usage records")
 	}
 	for _, g := range cp.Generations {
-		if g.PlayerID == "human" || g.Usage.PromptTokens < 100 || g.Model == "" {
+		if g.PlayerID == "player-1" || g.Usage.PromptTokens < 100 || g.Model == "" {
 			t.Fatal("bad generation metadata")
 		}
 	}

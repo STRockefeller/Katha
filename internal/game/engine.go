@@ -36,6 +36,7 @@ var ErrIllegalOperation = errors.New("illegal operation")
 type Player struct {
 	ID, RoleID string
 	Human      bool
+	Persona    Persona `json:",omitempty"`
 }
 
 // Character answers correspond one-to-one to the assigned role's prompts.
@@ -133,6 +134,11 @@ func New(s Scenario, players []Player, seed int64) (*Engine, error) {
 	humans := 0
 	for i, p := range players {
 		path := fmt.Sprintf("players[%d]", i)
+		if p.Persona != (Persona{}) {
+			if err := ValidatePersonas([]Persona{p.Persona}); err != nil {
+				return nil, fmt.Errorf("%s: %w", path, err)
+			}
+		}
 		if err := required(path+".id", p.ID); err != nil {
 			return nil, err
 		}

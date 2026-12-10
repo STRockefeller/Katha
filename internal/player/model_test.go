@@ -18,7 +18,7 @@ type generator func(context.Context, llm.Request) (llm.Result, error)
 func (g generator) Generate(ctx context.Context, r llm.Request) (llm.Result, error) { return g(ctx, r) }
 func engine(t *testing.T) *game.Engine {
 	t.Helper()
-	s, err := scenario.LoadFile("../../scenarios/last_voyage.yaml")
+	s, err := scenario.LoadFile("../../docs/examples/scenario.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

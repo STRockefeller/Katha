@@ -30,7 +30,7 @@ func (f *failingStore) Save(cp session.Checkpoint) error {
 }
 func pendingSession(t *testing.T, store session.Store) *session.Session {
 	t.Helper()
-	s, err := scenario.LoadFile("../../scenarios/last_voyage.yaml")
+	s, err := scenario.LoadFile("../../docs/examples/scenario.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

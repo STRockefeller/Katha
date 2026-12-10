@@ -1,52 +1,74 @@
 package config_test
 
 import (
+	"katha/internal/config"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
-
-	"katha/internal/config"
-	"katha/internal/session"
 )
 
-func TestSampleAndOverrides(t *testing.T) {
-	players, err := config.LoadFile("../../configs/deepseek.yaml")
+func TestProfileDefaultsAndOverrides(t *testing.T) {
+	p, err := config.LoadFile("../../docs/examples/llm.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(players) != 3 || players[0].Backend != session.Manual || players[1].Instructions == players[2].Instructions || players[1].Generation.Model == "" {
-		t.Fatal("bad sample")
+	if p.Provider != "deepseek" || p.LLM.Model == "" {
+		t.Fatal("bad example")
 	}
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	data := "schema_version: 1\nplayers:\n  - id: ai\n    backend: deepseek\n    model: custom-model\n    temperature: 0\n    max_tokens: 512\n"
-	if err = os.WriteFile(path, []byte(data), 0600); err != nil {
+	path := filepath.Join(t.TempDir(), "llm.yaml")
+	if err = os.WriteFile(path, []byte("schema_version: 2\nprovider: deepseek\nllm:\n  model: custom-model\n  temperature: 0\n  max_tokens: 512\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	players, err = config.LoadFile(path)
+	p, err = config.LoadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if players[0].Generation.Model != "custom-model" || players[0].Generation.Temperature != 0 || players[0].Generation.MaxTokens != 512 || players[0].Generation.TimeoutSeconds != 90 {
-		t.Fatal("override/default mismatch")
+	if p.LLM.Model != "custom-model" || p.LLM.Temperature != 0 || p.LLM.MaxTokens != 512 || p.LLM.TimeoutSeconds != 90 {
+		t.Fatal("defaults/overrides mismatch")
 	}
 }
-func TestBadConfig(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
+func TestProfileRejectsSessionAndPersonalitySettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "llm.yaml")
 	for _, data := range []string{
-		"schema_version: 2\nplayers: []\n",
 		"schema_version: 1\nplayers: []\n",
-		"schema_version: 1\napi_key: never-store-this\n",
-		"schema_version: 1\nllm:\n  max_tokens: -1\nplayers:\n  - id: ai\n    backend: deepseek\n",
-		"schema_version: 1\nplayers: []\n---\nplayers: []\n",
-		"schema_version: 1\nplayers:\n  - id: ai\n    backend: unsupported\n",
-		"schema_version: 1\nplayers:\n  - id: ai\n    backend: fake\n  - id: ai\n    backend: fake\n",
-		"schema_version: 1\nplayers:\n  - id: a\n    backend: manual\n  - id: b\n    backend: manual\n",
+		"schema_version: 2\nprovider: deepseek\nplayers: []\n",
+		"schema_version: 2\nprovider: deepseek\nhuman_seat: 0\n",
+		"schema_version: 2\nprovider: deepseek\npersonas: []\n",
+		"schema_version: 2\nprovider: deepseek\napi_key: secret\n",
+		"schema_version: 2\nprovider: unsupported\n",
+		"schema_version: 2\nprovider: deepseek\nllm:\n  max_tokens: -1\n",
+		"schema_version: 2\nprovider: deepseek\n---\nfoo: bar\n",
 	} {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := config.LoadFile(path); err == nil {
-			t.Fatalf("bad config accepted: %s", data)
+			t.Fatalf("bad profile accepted: %s", data)
+		}
+	}
+}
+func TestPersonalityPool(t *testing.T) {
+	ps, err := config.LoadPersonasFile("../../docs/examples/personas.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ps) != 3 || ps[0].Description == "" {
+		t.Fatal("bad example")
+	}
+	path := filepath.Join(t.TempDir(), "personas.yaml")
+	for _, data := range []string{
+		"schema_version: 1\npersonas: []\n",
+		"schema_version: 1\npersonas: [{id: a, title: A, description: test}, {id: a, title: B, description: test}]\n",
+		"schema_version: 1\npersonas: [{id: a, title: A, description: test, backend: deepseek}]\n",
+		"schema_version: 1\nplayers: []\n",
+		strings.Repeat(" ", 65537),
+	} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := config.LoadPersonasFile(path); err == nil {
+			t.Fatal("invalid pool accepted")
 		}
 	}
 }

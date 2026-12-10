@@ -14,7 +14,7 @@ import (
 )
 
 func TestPrivateSetupIsolationAndFollowUpTarget(t *testing.T) {
-	s, err := scenario.LoadFile("../../scenarios/last_voyage.yaml")
+	s, err := scenario.LoadFile("../../docs/examples/scenario.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,6 +23,9 @@ func TestPrivateSetupIsolationAndFollowUpTarget(t *testing.T) {
 	s.Roles[0].Background = "PRIVATE_A_BACKGROUND"
 	s.Roles[2].Background = "PRIVATE_C_BACKGROUND"
 	ps := []game.Player{{ID: "a", RoleID: "debtor"}, {ID: "b", RoleID: "navigator"}, {ID: "c", RoleID: "passenger"}}
+	for i := range ps {
+		ps[i].Persona = game.Persona{ID: ps[i].ID, Title: "PRIVATE_" + ps[i].ID + "_STYLE", Description: "PRIVATE_" + ps[i].ID + "_TRAITS"}
+	}
 	var e *game.Engine
 	for seed := int64(0); seed < 100; seed++ {
 		candidate, err := game.New(s, ps, seed)
@@ -65,12 +68,12 @@ func TestPrivateSetupIsolationAndFollowUpTarget(t *testing.T) {
 		},
 		Client: generator(func(ctx context.Context, r llm.Request) (llm.Result, error) {
 			input := r.Messages[1].Content
-			for _, secret := range []string{"PRIVATE_a_ANSWER", "PRIVATE_c_ANSWER", "PRIVATE_A_ROLE", "PRIVATE_C_ROLE", "PRIVATE_A_BACKGROUND", "PRIVATE_C_BACKGROUND"} {
+			for _, secret := range []string{"PRIVATE_a_ANSWER", "PRIVATE_c_ANSWER", "PRIVATE_A_ROLE", "PRIVATE_C_ROLE", "PRIVATE_A_BACKGROUND", "PRIVATE_C_BACKGROUND", "PRIVATE_a_TRAITS", "PRIVATE_c_TRAITS"} {
 				if strings.Contains(input, secret) {
 					t.Fatalf("leaked %s", secret)
 				}
 			}
-			for _, visible := range []string{"PRIVATE_b_ANSWER", "Name-a", "Name-b", "Name-c", "ONLY_B_CORE_VIEW", "ONLY_B_VIEW_A", public} {
+			for _, visible := range []string{"PRIVATE_b_ANSWER", "Name-a", "Name-b", "Name-c", "ONLY_B_CORE_VIEW", "ONLY_B_VIEW_A", public, "PRIVATE_b_TRAITS"} {
 				if !strings.Contains(input, visible) {
 					t.Fatalf("missing %s", visible)
 				}
