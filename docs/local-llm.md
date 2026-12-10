@@ -20,10 +20,10 @@ Invoke-RestMethod http://127.0.0.1:8080/v1/models
 
 ## 本機設定
 
-複製 [完整範例](examples/localllm.yaml) 到不受版控的本機 configs 目錄：
+複製 [完整範例](examples/localllm.yaml) 到不受版控的本機 userdata/configs 目錄：
 
 ```powershell
-Copy-Item docs/examples/localllm.yaml configs/localllm.yaml
+Copy-Item docs/examples/localllm.yaml userdata/configs/localllm.yaml
 ```
 
 若已有個人設定檔，請改用另一個名稱，避免覆寫。
@@ -52,19 +52,19 @@ llm:
 先做靜態檢查，不必先啟動 server：
 
 ```powershell
-go run ./cmd/katha validate -config configs/localllm.yaml -scenario scenarios/last_voyage.yaml
+go run ./cmd/katha validate -config userdata/configs/localllm.yaml -scenario userdata/scenarios/last_voyage.yaml
 ```
 
 全 AI 本機對局：
 
 ```powershell
-go run ./cmd/katha new -config configs/localllm.yaml -human-seat 0 -save saves/local-game.json
+go run ./cmd/katha new -config userdata/configs/localllm.yaml -human-seat 0 -save saves/local-game.json
 ```
 
 一名真人加本機 AI，並使用獨立性格池：
 
 ```powershell
-go run ./cmd/katha new -config configs/localllm.yaml -players 3 -human-seat 1 -personas personas/my-personas.yaml -save saves/local-mixed.json
+go run ./cmd/katha new -config userdata/configs/localllm.yaml -players 3 -human-seat 1 -personas userdata/personas/my-personas.yaml -save saves/local-mixed.json
 ```
 
 也可不用 profile，直接指定來源及位址：

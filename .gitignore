@@ -5,3 +5,6 @@
 /scenarios/
 /configs/
 /personas/
+
+# User-editable resources, including provider configuration.
+/userdata/

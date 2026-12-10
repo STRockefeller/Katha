@@ -1,6 +1,6 @@
 # 劇本 v1 撰寫指南
 
-劇本定義世界觀、角色位置、問題卡、故事階段與結局。模型與真人控制方式放在開局參數，性格可用獨立性格池。從 [完整可執行範例](examples/scenario.yaml) 複製到 `scenarios/my-story.yaml` 再修改，不要把個人劇本放進 docs/examples。
+劇本定義世界觀、角色位置、問題卡、故事階段與結局。模型與真人控制方式放在開局參數，性格可用獨立性格池。從 [完整可執行範例](examples/scenario.yaml) 複製到 `userdata/scenarios/my-story.yaml` 再修改，不要把個人劇本放進 docs/examples。
 
 ## 先完成最短可玩版本
 
@@ -13,8 +13,8 @@
 7. validate，跑一場假玩家流程，再用真人／LLM 試玩問題是否能接續故事。
 
 ```powershell
-go run ./cmd/katha validate -scenario scenarios/my-story.yaml -players 3
-go run ./cmd/katha new -scenario scenarios/my-story.yaml -players 3 -backend fake -human-seat 0 -auto-advance -save saves/test.json
+go run ./cmd/katha validate -scenario userdata/scenarios/my-story.yaml -players 3
+go run ./cmd/katha new -scenario userdata/scenarios/my-story.yaml -players 3 -backend fake -human-seat 0 -auto-advance -save saves/test.json
 ```
 
 ## 檔案與必填欄位

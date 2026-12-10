@@ -6,33 +6,41 @@
 
 | 位置 | 用途 | 預設追蹤 |
 | --- | --- | --- |
-| `configs/*.yaml` | 個人 LLM 連線／生成設定 | 否 |
-| `personas/*.yaml` | 個人性格池 | 否 |
-| `scenarios/*.yaml` | 個人劇本 | 否 |
+| `userdata/configs/*.yaml` | 個人 LLM 連線／生成設定 | 否 |
+| `userdata/personas/*.yaml` | 個人性格池 | 否 |
+| `userdata/scenarios/*.yaml` | 個人劇本 | 否 |
 | `saves/` | 完整內部存檔，含私有角色資料 | 否 |
 | `stories/` | 公開故事匯出 | 否 |
 | `docs/examples/` | 專案提供的公開範例與測試資料 | 是 |
 
 忽略規則只涵蓋上述根目錄。在其他位置存個人檔案時，需自行確認該位置的版控規則。`docs/examples/` 是發佈範例，個人內容請先複製到本機目錄再修改。移除追蹤不會抹除過去的 Git 提交。
 
+## 集中管理個人資源
+
+個人可編輯資源統一放在專案根目錄的 `userdata/`：LLM profile 放 `userdata/configs/`，性格池放 `userdata/personas/`，劇本放 `userdata/scenarios/`。整個資料夾不受版控；公開範例仍在 `docs/examples/`，存檔與故事仍在 `saves/`、`stories/`。
+
+舊專案將根目錄的 `configs/`、`personas/`、`scenarios/` 分別搬入 `userdata/` 即可，檔案內容不需修改。若新舊位置已有同名檔，先檢查或改名，勿直接覆寫。同步更新自己保存的啟動指令、腳本或捷徑；程式不會自動搜尋舊路徑。CLI 路徑仍相對於目前工作目錄，也可提供絕對路徑。
+
+`new` 的預設劇本路徑改為 `userdata/scenarios/last_voyage.yaml`；LLM 設定與性格池仍須明確用 `-config`、`-personas` 指定。舊存檔內嵌的設定、劇本及性格快照不受影響，`resume` 不需要原始 YAML。舊根目錄的忽略規則保留，避免尚未搬移的私有資料意外進入版控。
+
 ## 建立一套自己的遊戲
 
-1. 複製 [LLM 範例](examples/llm.yaml) 到 `configs/my-llm.yaml`。只調整供應商、模型、溫度、token、時間或長度限制。
-2. 複製 [劇本範例](examples/scenario.yaml) 到 `scenarios/my-story.yaml`。先修改 id、版本、標題、世界觀及核心人物，再修改角色與題卡。
-3. 如果要加入可重用的性格，複製 [性格範例](examples/personas.yaml) 到 `personas/my-personas.yaml`。不要把座位、模型或真人標記寫進去；不需要這層時可省略。
+1. 複製 [LLM 範例](examples/llm.yaml) 到 `userdata/configs/my-llm.yaml`。只調整供應商、模型、溫度、token、時間或長度限制。
+2. 複製 [劇本範例](examples/scenario.yaml) 到 `userdata/scenarios/my-story.yaml`。先修改 id、版本、標題、世界觀及核心人物，再修改角色與題卡。
+3. 如果要加入可重用的性格，複製 [性格範例](examples/personas.yaml) 到 `userdata/personas/my-personas.yaml`。不要把座位、模型或真人標記寫進去；不需要這層時可省略。
 4. 使用 validate 檢查，接著用假玩家跑完流程，最後才用真實 API 試玩故事品質。
 
 ```powershell
-go run ./cmd/katha validate -scenario scenarios/my-story.yaml -config configs/my-llm.yaml -personas personas/my-personas.yaml -players 3
-go run ./cmd/katha new -scenario scenarios/my-story.yaml -backend fake -players 3 -human-seat 0 -personas personas/my-personas.yaml -auto-advance -save saves/test.json
+go run ./cmd/katha validate -scenario userdata/scenarios/my-story.yaml -config userdata/configs/my-llm.yaml -personas userdata/personas/my-personas.yaml -players 3
+go run ./cmd/katha new -scenario userdata/scenarios/my-story.yaml -backend fake -players 3 -human-seat 0 -personas userdata/personas/my-personas.yaml -auto-advance -save saves/test.json
 ```
 
 validate 也可只檢查其中一種檔案：
 
 ```powershell
-go run ./cmd/katha validate -config configs/my-llm.yaml
-go run ./cmd/katha validate -personas personas/my-personas.yaml
-go run ./cmd/katha validate -scenario scenarios/my-story.yaml
+go run ./cmd/katha validate -config userdata/configs/my-llm.yaml
+go run ./cmd/katha validate -personas userdata/personas/my-personas.yaml
+go run ./cmd/katha validate -scenario userdata/scenarios/my-story.yaml
 ```
 
 它會檢查格式、引用與靜態限制；不呼叫 API，不能驗證帳戶餘額、模型實際可用性或敘事品質。
@@ -41,7 +49,7 @@ go run ./cmd/katha validate -scenario scenarios/my-story.yaml
 
 | new 參數 | 預設 | 說明 |
 | --- | --- | --- |
-| `-scenario` | scenarios/last_voyage.yaml | 本局劇本；乾淨下載後請先複製範例，或明確指定路徑 |
+| `-scenario` | userdata/scenarios/last_voyage.yaml | 本局劇本；乾淨下載後請先複製範例，或明確指定路徑 |
 | `-config` | 不讀設定檔 | LLM profile；提供時自動玩家預設使用其 provider |
 | `-backend` | 無 config 時為 fake | 自動玩家來源；明確指定時覆寫 profile，支援 fake、deepseek、localllm |
 | `-model` | 依來源 | deepseek-flash 或 local-model；明確指定時覆寫 profile 的模型 |
@@ -60,11 +68,11 @@ go run ./cmd/katha validate -scenario scenarios/my-story.yaml
 
 ```powershell
 # 同一套檔案，真人＋兩名 LLM
-go run ./cmd/katha new -scenario scenarios/my-story.yaml -config configs/my-llm.yaml -players 3 -human-seat 1 -save saves/mixed.json
+go run ./cmd/katha new -scenario userdata/scenarios/my-story.yaml -config userdata/configs/my-llm.yaml -players 3 -human-seat 1 -save saves/mixed.json
 # 同一套檔案，全 LLM
-go run ./cmd/katha new -scenario scenarios/my-story.yaml -config configs/my-llm.yaml -players 3 -human-seat 0 -save saves/all-ai.json
+go run ./cmd/katha new -scenario userdata/scenarios/my-story.yaml -config userdata/configs/my-llm.yaml -players 3 -human-seat 0 -save saves/all-ai.json
 # 保留性格與劇本，改用離線假玩家
-go run ./cmd/katha new -scenario scenarios/my-story.yaml -config configs/my-llm.yaml -personas personas/my-personas.yaml -backend fake -human-seat 0 -save saves/offline.json
+go run ./cmd/katha new -scenario userdata/scenarios/my-story.yaml -config userdata/configs/my-llm.yaml -personas userdata/personas/my-personas.yaml -backend fake -human-seat 0 -save saves/offline.json
 ```
 
 劇本的 min/max 是內容能支援的人數範圍，仍需要定義；它不是這一局固定要用的人數。想玩五人時，劇本必須允許五人並提供至少五個角色位置。
@@ -121,10 +129,10 @@ go run ./cmd/katha new -scenario scenarios/my-story.yaml -config configs/my-llm.
 
 ### 確認設定真的生效
 
-開局請明確帶上 `-personas personas/my-personas.yaml`；未提供就沒有性格池。修改 YAML 後要開新局，resume 使用存檔裡的劇本與已分配性格。公開故事刻意不顯示私有性格，不能只憑匯出文字判斷分配是否成功；可在自己的本機完整存檔檢查各座位的 Persona，勿把整份檔案交給其他玩家。
+開局請明確帶上 `-personas userdata/personas/my-personas.yaml`；未提供就沒有性格池。修改 YAML 後要開新局，resume 使用存檔裡的劇本與已分配性格。公開故事刻意不顯示私有性格，不能只憑匯出文字判斷分配是否成功；可在自己的本機完整存檔檢查各座位的 Persona，勿把整份檔案交給其他玩家。
 
 ```powershell
-go run ./cmd/katha new -scenario docs/examples/scenario.yaml -personas docs/examples/personas.yaml -config configs/localllm.yaml -human-seat 0 -save saves/tension-test.json
+go run ./cmd/katha new -scenario docs/examples/scenario.yaml -personas docs/examples/personas.yaml -config userdata/configs/localllm.yaml -human-seat 0 -save saves/tension-test.json
 ```
 
 用同一套劇本與性格、幾個不同 seed 試新局。觀察是否出現具體目標、需要別人回答的要求、具體損失、既有元素的新後果，以及結局是否延續各自的處境；不是把吵架次數或離開人數當作成功分數。全員留下也可能是好結局，問題在於理由有沒有各自的根據與代價。
@@ -183,5 +191,5 @@ python .tmp/playtest-20261210/metrics.py
 目前版本可再開新局（save 路徑必須尚未存在）：
 
 ```powershell
-go run ./cmd/katha new -scenario docs/examples/scenario.yaml -personas docs/examples/personas.yaml -config configs/localllm.yaml -human-seat 0 -seed 404 -auto-advance -save saves/tension-404.json
+go run ./cmd/katha new -scenario docs/examples/scenario.yaml -personas docs/examples/personas.yaml -config userdata/configs/localllm.yaml -human-seat 0 -seed 404 -auto-advance -save saves/tension-404.json
 ```

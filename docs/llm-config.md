@@ -16,7 +16,7 @@ llm:
   max_output_chars: 1200
 ```
 
-可複製 [完整檔案](examples/llm.yaml) 到 `configs/deepseek.yaml`。本機 configs 目錄不受版控追蹤。使用 UTF-8，縮排用空白；上限 64 KiB，只接受一份 YAML 文件，未知欄位與重複鍵會被拒絕。
+可複製 [完整檔案](examples/llm.yaml) 到 `userdata/configs/deepseek.yaml`。本機 userdata/configs 目錄不受版控追蹤。使用 UTF-8，縮排用空白；上限 64 KiB，只接受一份 YAML 文件，未知欄位與重複鍵會被拒絕。
 
 ## 欄位
 
@@ -44,13 +44,13 @@ max_input_bytes 不是精確的 token 數；模型的實際上下文限制仍可
 
 ```powershell
 # 一名真人，其餘使用此 profile
-go run ./cmd/katha new -config configs/deepseek.yaml -players 3 -human-seat 1 -scenario scenarios/my-story.yaml -save saves/mixed.json
+go run ./cmd/katha new -config userdata/configs/deepseek.yaml -players 3 -human-seat 1 -scenario userdata/scenarios/my-story.yaml -save saves/mixed.json
 # 全 AI，不需改 profile
-go run ./cmd/katha new -config configs/deepseek.yaml -players 3 -human-seat 0 -scenario scenarios/my-story.yaml -save saves/all-ai.json
+go run ./cmd/katha new -config userdata/configs/deepseek.yaml -players 3 -human-seat 0 -scenario userdata/scenarios/my-story.yaml -save saves/all-ai.json
 # 開局時指定另一個模型
-go run ./cmd/katha new -config configs/deepseek.yaml -model deepseek-flash -scenario scenarios/my-story.yaml -save saves/other.json
+go run ./cmd/katha new -config userdata/configs/deepseek.yaml -model deepseek-flash -scenario userdata/scenarios/my-story.yaml -save saves/other.json
 # 回合上限屬於這局遊戲
-go run ./cmd/katha validate -config configs/deepseek.yaml -scenario scenarios/my-story.yaml -max-turns 30
+go run ./cmd/katha validate -config userdata/configs/deepseek.yaml -scenario userdata/scenarios/my-story.yaml -max-turns 30
 ```
 
 明確的 -model 覆寫 YAML 模型；-backend fake 可保留檔案供離線測試，但不會呼叫模型。省略 -backend 時，提供 profile 就用其 provider，沒有 profile 就用假玩家。人數仍受劇本 min/max 限制。

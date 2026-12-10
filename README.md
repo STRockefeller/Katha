@@ -6,28 +6,28 @@
 
 | 資料 | 放什麼 | 不放什麼 |
 | --- | --- | --- |
-| `configs/` LLM 設定 | 供應商、模型、生成與上下文限制 | 玩家數、誰是 AI、角色、性格 |
+| `userdata/configs/` LLM 設定 | 供應商、模型、生成與上下文限制 | 玩家數、誰是 AI、角色、性格 |
 | 開局參數 | 玩家數、真人座位、自動玩家來源、種子、回合上限 | 故事內容 |
-| `personas/` 可選性格池 | 可供真人或 LLM 使用的性格描述 | 模型、控制方式、固定座位或人數 |
-| `scenarios/` 劇本 | 世界觀、角色位置與私有背景、問題、階段、結局 | API 設定及金鑰 |
+| `userdata/personas/` 可選性格池 | 可供真人或 LLM 使用的性格描述 | 模型、控制方式、固定座位或人數 |
+| `userdata/scenarios/` 劇本 | 世界觀、角色位置與私有背景、問題、階段、結局 | API 設定及金鑰 |
 
-本機 `configs/`、`personas/`、`scenarios/` 不受 Git 追蹤。完整可執行範例放在 [docs/examples](docs/examples)，測試只使用這些公開範例。
+本機 `userdata/configs/`、`userdata/personas/`、`userdata/scenarios/` 不受 Git 追蹤。完整可執行範例放在 [docs/examples](docs/examples)，測試只使用這些公開範例。
 
 ## 第一次使用
 
 需要 Go 1.27.1 或更新版本。在專案根目錄複製範例；已有自己的檔案時，請選新名稱，不要覆寫：
 
 ```powershell
-New-Item -ItemType Directory -Force configs, personas, scenarios | Out-Null
-Copy-Item docs/examples/llm.yaml configs/my-llm.yaml
-Copy-Item docs/examples/personas.yaml personas/my-personas.yaml
-Copy-Item docs/examples/scenario.yaml scenarios/my-story.yaml
+New-Item -ItemType Directory -Force userdata/configs, userdata/personas, userdata/scenarios | Out-Null
+Copy-Item docs/examples/llm.yaml userdata/configs/my-llm.yaml
+Copy-Item docs/examples/personas.yaml userdata/personas/my-personas.yaml
+Copy-Item docs/examples/scenario.yaml userdata/scenarios/my-story.yaml
 ```
 
 先檢查內容，不需要金鑰、不會建立存檔：
 
 ```powershell
-go run ./cmd/katha validate -config configs/my-llm.yaml -personas personas/my-personas.yaml -scenario scenarios/my-story.yaml -players 3
+go run ./cmd/katha validate -config userdata/configs/my-llm.yaml -personas userdata/personas/my-personas.yaml -scenario userdata/scenarios/my-story.yaml -players 3
 ```
 
 在 PowerShell 中設定金鑰，再開局：
@@ -36,7 +36,7 @@ go run ./cmd/katha validate -config configs/my-llm.yaml -personas personas/my-pe
 $deepseekKey = Read-Host "DeepSeek API key" -AsSecureString
 $env:DEEPSEEK_API_KEY = [System.Net.NetworkCredential]::new("", $deepseekKey).Password
 Remove-Variable deepseekKey
-go run ./cmd/katha new -config configs/my-llm.yaml -scenario scenarios/my-story.yaml -personas personas/my-personas.yaml -players 3 -human-seat 1 -save saves/game.json
+go run ./cmd/katha new -config userdata/configs/my-llm.yaml -scenario userdata/scenarios/my-story.yaml -personas userdata/personas/my-personas.yaml -players 3 -human-seat 1 -save saves/game.json
 ```
 
 `-human-seat 0` 表示全 AI；同一份 LLM 設定可以直接搭配它，不必修改 YAML。`-personas` 可省略，角色仍會根據劇本背景與初始問答形成性格。真人座位編號與發言先後不同：角色與發言順序在開局時各自隨機決定。
@@ -44,7 +44,7 @@ go run ./cmd/katha new -config configs/my-llm.yaml -scenario scenarios/my-story.
 不使用 API 的完整流程測試：
 
 ```powershell
-go run ./cmd/katha new -scenario scenarios/my-story.yaml -backend fake -human-seat 0 -auto-advance -save saves/offline.json
+go run ./cmd/katha new -scenario userdata/scenarios/my-story.yaml -backend fake -human-seat 0 -auto-advance -save saves/offline.json
 ```
 
 ## 使用本機 LLM

@@ -55,7 +55,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 	var baseURL *string
 	var personaPath *string
 	if command == "new" {
-		resource = flags.String("scenario", "scenarios/last_voyage.yaml", "YAML 劇本路徑")
+		resource = flags.String("scenario", "userdata/scenarios/my-story.yaml", "YAML 劇本路徑")
 		count = flags.Int("players", 0, "玩家數，0 使用劇本下限")
 		maxTurns = flags.Int("max-turns", llm.DefaultConfig().MaxTurns, "LLM 對局一般回合安全上限，須涵蓋劇本結局")
 		human = flags.Int("human-seat", 1, "真人座位，從 1 起算；0 為全假玩家")

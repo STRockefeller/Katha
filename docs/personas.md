@@ -19,7 +19,7 @@ personas:
       動機可以隨經歷逐步浮現。
 ```
 
-[三種性格的完整範例](examples/personas.yaml) 可複製到 `personas/my-personas.yaml`。資料上限 64 KiB，UTF-8、單份文件；未知欄位與重複鍵會被拒絕。
+[三種性格的完整範例](examples/personas.yaml) 可複製到 `userdata/personas/my-personas.yaml`。資料上限 64 KiB，UTF-8、單份文件；未知欄位與重複鍵會被拒絕。
 
 | 欄位 | 規則 |
 | --- | --- |
@@ -34,8 +34,8 @@ personas:
 ## 使用
 
 ```powershell
-go run ./cmd/katha validate -personas personas/my-personas.yaml
-go run ./cmd/katha new -scenario scenarios/my-story.yaml -config configs/my-llm.yaml -personas personas/my-personas.yaml -players 3 -human-seat 1 -save saves/game.json
+go run ./cmd/katha validate -personas userdata/personas/my-personas.yaml
+go run ./cmd/katha new -scenario userdata/scenarios/my-story.yaml -config userdata/configs/my-llm.yaml -personas userdata/personas/my-personas.yaml -players 3 -human-seat 1 -save saves/game.json
 ```
 
 真人與 AI 都會分配性格。真人在建立角色與恢復自己的角色時可看到自己的性格；LLM 收到的是自己的 own_persona。其他玩家不直接看到這份資料，只能從公開發言形成主觀印象。
