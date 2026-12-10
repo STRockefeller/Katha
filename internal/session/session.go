@@ -157,7 +157,7 @@ func validateConfigs(cp Checkpoint) error {
 			return fmt.Errorf("duplicate generation metadata")
 		}
 		seen[g.CommandID] = true
-		if g.Usage.PromptTokens < 0 || g.Usage.CompletionTokens < 0 || g.Usage.TotalTokens < 0 || g.Usage.DurationMS < 0 {
+		if g.Usage.PromptTokens < 0 || g.Usage.CompletionTokens < 0 || g.Usage.TotalTokens < 0 || g.Usage.DurationMS < 0 || g.Usage.FormatRepairs < 0 || g.Usage.FormatRepairs > 1 {
 			return fmt.Errorf("invalid generation usage")
 		}
 		valid := false
@@ -275,7 +275,7 @@ func (s *Session) submitGenerated(c game.Command, usage llm.Usage, p *llm.Perspe
 	if cfg.Backend != DeepSeek {
 		return fmt.Errorf("generation is only valid for LLM players")
 	}
-	if usage.PromptTokens < 0 || usage.CompletionTokens < 0 || usage.TotalTokens < 0 || usage.DurationMS < 0 {
+	if usage.PromptTokens < 0 || usage.CompletionTokens < 0 || usage.TotalTokens < 0 || usage.DurationMS < 0 || usage.FormatRepairs < 0 || usage.FormatRepairs > 1 {
 		return fmt.Errorf("invalid generation usage")
 	}
 	return s.submit(c, &Generation{CommandID: c.ID, PlayerID: c.PlayerID, Provider: DeepSeek, Model: cfg.Generation.Model, Usage: usage}, p)

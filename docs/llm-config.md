@@ -57,7 +57,15 @@ go run ./cmd/katha validate -config configs/deepseek.yaml -scenario scenarios/my
 
 DeepSeek 金鑰由啟動程序的 DEEPSEEK_API_KEY 環境變數取得，不寫入 YAML、存檔或故事。具體設定方式見 [README](../README.md)。串接使用 [DeepSeek 官方 Chat Completions API](https://api-docs.deepseek.com/api/create-chat-completion/)，非串流、JSON Output，並關閉 thinking。
 
-每次只呼叫有權發言的玩家。逾時、拒答、空白、未完整結束、格式錯誤或越權操作，都保留目前回合。retry 代表再次生成，可能再次計費；不做背景自動重試。存檔失敗時，retry 只重寫同一份候選回答與用量，不再呼叫模型。
+每次只呼叫有權發言的玩家。提示只提供當前階段的一份完整 JSON 範例，所有範例都包含必填 private_views，避免模型照著不完整的操作範例輸出。JSON Output 約束 JSON 語法，不代替本地的欄位、操作與故事驗證。
+
+解析先在本地處理無歧義的格式差異：完整 Markdown JSON 外框，或「一份操作物件＋一份僅包含 private_views 的物件」。不從多個衝突操作中挑一個，也不忽略未知欄位或放寬遊戲規則。錯誤會附上簡短代碼，區分缺欄位、JSON 語法、衝突物件及非法操作。
+
+預設遇到可補正的格式／私有看法欄位錯誤時，最多額外呼叫一次。這次使用溫度 0，附上原回應、確切驗證錯誤及相同的完整格式要求。原本合法的 action、text、character 必須保留；補正若改寫這些內容就拒絕。只有補正與所有驗證成功後，才會提交故事與私有看法。
+
+額外呼叫的 token 與耗時會合計顯示，成功操作的用量另記錄 FormatRepairs（0 或 1）。CLI 會明確顯示正在補正。可在 new 或 resume 加上 `-format-repair=false` 關閉額外呼叫。這個選項是本次執行的錯誤處理策略，不改動已保存的模型設定。
+
+逾時、HTTP 錯誤、拒答、未完整結束、越權操作及衝突回應不自動重試。一次補正仍失敗時，也保留原回合，交由使用者輸入 retry 或 /quit。手動 retry 代表再次生成，可能再次計費。存檔失敗時，retry 只重寫同一份候選回答與用量，不再呼叫模型。
 
 CLI 顯示 API 可取得的用量及耗時。已接受操作的模型與用量保存於 generations；失敗嘗試的用量只顯示，不記成已接受故事。保存的有效參數是本局快照，resume 不重新讀取 profile。
 

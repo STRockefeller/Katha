@@ -45,6 +45,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 	flags.SetOutput(out)
 	save := flags.String("save", "saves/game.json", "JSON 存檔路徑；new 不覆寫現有遊戲")
 	autoAdvance := flags.Bool("auto-advance", false, "自動繼續段落，供批次或快速測試使用")
+	formatRepair := flags.Bool("format-repair", true, "輸出格式錯誤時最多補正一次；可設 false 關閉額外呼叫")
 	var resource *string
 	var count, human *int
 	var maxTurns *int
@@ -213,6 +214,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 	}
 	t := newTerminal(ctx, in, out)
 	t.pauses = !*autoAdvance
+	t.formatRepair = *formatRepair
 	if command == "resume" {
 		showOwnCharacter(s, out)
 	}
@@ -299,9 +301,14 @@ func playWithClient(ctx context.Context, s *session.Session, t *terminal, path s
 			adapter = t
 		} else if backend == session.DeepSeek {
 			cfg := s.PlayerConfig(v.PlayerID)
-			adapter = player.Model{Client: client, Config: cfg.Generation, Instructions: cfg.Instructions, Scenario: s.Scenario(), State: s.Snapshot(), OwnPerspective: s.Perspective(v.PlayerID), UpdatePerspective: func(p llm.Perspective) { perspective = p }, Observe: func(u llm.Usage) {
+			adapter = player.Model{Client: client, Config: cfg.Generation, Instructions: cfg.Instructions, Scenario: s.Scenario(), State: s.Snapshot(), OwnPerspective: s.Perspective(v.PlayerID), DisableFormatRepair: !t.formatRepair, OnFormatRepair: func(code string) {
+				fmt.Fprintf(t.out, "LLM 正在補正輸出格式一次（%s），不重新創作已合法的故事。\n", code)
+			}, UpdatePerspective: func(p llm.Perspective) { perspective = p }, Observe: func(u llm.Usage) {
 				usage = u
 				fmt.Fprintf(t.out, "LLM 用量：輸入 %d／輸出 %d tokens，耗時 %d ms\n", u.PromptTokens, u.CompletionTokens, u.DurationMS)
+				if u.FormatRepairs > 0 {
+					fmt.Fprintf(t.out, "以上包含 %d 次格式補正的用量。\n", u.FormatRepairs)
+				}
 			}}
 		}
 		c, err := adapter.Act(ctx, v)
@@ -354,7 +361,7 @@ func playWithClient(ctx context.Context, s *session.Session, t *terminal, path s
 	return nil
 }
 func phaseLabel(p game.Phase) string {
-	return map[game.Phase]string{game.Setup: "建立角色", game.Answer: "回答問題", game.FollowUp: "追問或補充", game.Reply: "回應追問", game.Finale: "結局", game.Finished: "完成"}[p]
+	return map[game.Phase]string{game.Setup: "建立角色", game.Answer: "回答問題", game.FollowUp: "追問", game.Reply: "回應追問", game.Finale: "結局", game.Finished: "完成"}[p]
 }
 func showAccepted(s *session.Session, out io.Writer) {
 	state := s.Snapshot()

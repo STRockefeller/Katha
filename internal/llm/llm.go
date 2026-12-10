@@ -48,6 +48,7 @@ type Request struct {
 	Messages []Message
 }
 type Usage struct {
+	FormatRepairs    int `json:",omitempty"`
 	PromptTokens     int
 	CompletionTokens int
 	TotalTokens      int

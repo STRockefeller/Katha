@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"katha/internal/game"
@@ -18,9 +19,10 @@ type line struct {
 	err  error
 }
 type terminal struct {
-	lines  <-chan line
-	out    io.Writer
-	pauses bool
+	lines        <-chan line
+	out          io.Writer
+	pauses       bool
+	formatRepair bool
 }
 
 func (t *terminal) pause(ctx context.Context) error {
@@ -63,7 +65,7 @@ func newTerminal(ctx context.Context, in io.Reader, out io.Writer) *terminal {
 		case <-ctx.Done():
 		}
 	}()
-	return &terminal{lines: ch, out: out}
+	return &terminal{lines: ch, out: out, formatRepair: true}
 }
 func (t *terminal) read(ctx context.Context, prompt string) (string, error) {
 	fmt.Fprint(t.out, prompt)
@@ -114,8 +116,12 @@ func (t *terminal) Act(ctx context.Context, v game.View) (game.Command, error) {
 			c.Character.Answers = append(c.Character.Answers, a)
 		}
 	case game.FollowUp:
+		menu := "追問 [a]／略過 [p] > "
+		if slices.Contains(v.Allowed, game.Supplement) {
+			menu = "追問 [a]／補充 [s]／略過 [p] > "
+		}
 		for {
-			choice, err := t.read(ctx, "追問 [a]／補充 [s]／略過 [p] > ")
+			choice, err := t.read(ctx, menu)
 			if err != nil {
 				return c, err
 			}
@@ -127,7 +133,11 @@ func (t *terminal) Act(ctx context.Context, v game.View) (game.Command, error) {
 			case "p", "pass", "略過":
 				c.Action = game.Pass
 			default:
-				fmt.Fprintln(t.out, "請選擇 a、s 或 p。")
+				fmt.Fprintln(t.out, "請選擇列出的操作。")
+				continue
+			}
+			if !slices.Contains(v.Allowed, c.Action) {
+				fmt.Fprintln(t.out, "請使用本回合列出的操作。")
 				continue
 			}
 			break

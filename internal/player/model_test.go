@@ -58,6 +58,16 @@ func TestModelFullGameAndPublicContext(t *testing.T) {
 			if len(r.Messages) != 2 || r.Messages[0].Role != "system" || r.Messages[1].Role != "user" {
 				t.Fatal("incorrect message boundary")
 			}
+			system := r.Messages[0].Content
+			start := strings.Index(system, "\n{\n")
+			end := strings.LastIndex(system, "\n玩家的額外演繹指示：")
+			if start < 0 || end <= start {
+				t.Fatal("missing complete example")
+			}
+			var example map[string]any
+			if json.Unmarshal([]byte(system[start+1:end]), &example) != nil || example["private_views"] == nil || example["action"] == nil {
+				t.Fatal("phase example omits required fields")
+			}
 			if strings.Contains(r.Messages[1].Content, "UNSEEN_CARD_SECRET") || strings.Contains(r.Messages[1].Content, "NextDraw") || strings.Contains(r.Messages[1].Content, "Deck") {
 				t.Fatal("future state leaked")
 			}

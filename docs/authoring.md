@@ -53,6 +53,7 @@ go run ./cmd/katha validate -scenario scenarios/my-story.yaml
 | `-save` | saves/game.json | 新遊戲不得覆寫既有存檔 |
 | `-export` | `<save>.story.md` | 完成時匯出公開故事 |
 | `-auto-advance` | false | true 時省略段落等待，仍會等待真人輸入與錯誤重試選擇 |
+| `-format-repair` | true | 可補正的輸出格式錯誤最多額外呼叫一次，保留合法故事；false 可關閉，resume 同樣適用 |
 
 優先順序是程式預設 → LLM profile → 明確提供的命令列覆寫。人數與控制方式只有命令列選擇，不再從 LLM profile 推導。真人座位是控制方式的編號，不是第一位發言者。
 
