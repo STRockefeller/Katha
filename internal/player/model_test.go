@@ -1,0 +1,138 @@
+package player_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"katha/internal/game"
+	"katha/internal/llm"
+	"katha/internal/player"
+	"katha/internal/scenario"
+)
+
+type generator func(context.Context, llm.Request) (llm.Result, error)
+
+func (g generator) Generate(ctx context.Context, r llm.Request) (llm.Result, error) { return g(ctx, r) }
+func engine(t *testing.T) *game.Engine {
+	t.Helper()
+	s, err := scenario.LoadFile("../../scenarios/last_voyage.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Cards = append(s.Cards, game.Card{ID: "unused", Text: "UNSEEN_CARD_SECRET"})
+	e, err := game.New(s, []game.Player{{ID: "a", RoleID: "debtor"}, {ID: "b", RoleID: "navigator"}, {ID: "c", RoleID: "passenger"}}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+func content(c game.Command) string {
+	v := map[string]any{"action": c.Action}
+	if c.Action == game.CreateCharacter {
+		v["character"] = map[string]any{"name": c.Character.Name, "answers": c.Character.Answers}
+	} else if c.Action != game.Pass {
+		v["text"] = c.Text
+	}
+	data, _ := json.Marshal(v)
+	return string(data)
+}
+func TestModelFullGameAndPublicContext(t *testing.T) {
+	e := engine(t)
+	calls := 0
+	seen := map[game.Phase]bool{}
+	for e.View().Phase != game.Finished {
+		v := e.View()
+		seen[v.Phase] = true
+		client := generator(func(ctx context.Context, r llm.Request) (llm.Result, error) {
+			calls++
+			if len(r.Messages) != 2 || r.Messages[0].Role != "system" || r.Messages[1].Role != "user" {
+				t.Fatal("incorrect message boundary")
+			}
+			if strings.Contains(r.Messages[1].Content, "UNSEEN_CARD_SECRET") || strings.Contains(r.Messages[1].Content, "NextDraw") || strings.Contains(r.Messages[1].Content, "Deck") {
+				t.Fatal("future state leaked")
+			}
+			var input struct {
+				Records []json.RawMessage `json:"accepted_story"`
+				Players []json.RawMessage `json:"players"`
+			}
+			if err := json.Unmarshal([]byte(r.Messages[1].Content), &input); err != nil {
+				t.Fatal(err)
+			}
+			if len(input.Records) != len(e.Snapshot().Records) || len(input.Players) != 3 {
+				t.Fatal("history was omitted or truncated")
+			}
+			c, err := (player.Fake{}).Act(ctx, v)
+			return llm.Result{Content: content(c), Usage: llm.Usage{TotalTokens: 15}}, err
+		})
+		observed := false
+		m := player.Model{Client: client, Config: llm.DefaultConfig(), Instructions: "distinct voice", Scenario: e.Scenario(), State: e.Snapshot(), Observe: func(u llm.Usage) { observed = u.TotalTokens == 15 }}
+		c, err := m.Act(context.Background(), v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !observed {
+			t.Fatal("missing observation")
+		}
+		c.ID = fmt.Sprint(v.Revision)
+		if _, err = e.Apply(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != len(e.Snapshot().Records) || !seen[game.Reply] || !seen[game.Finale] {
+		t.Fatal("did not cover full game")
+	}
+}
+
+func TestInvalidModelOperations(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		setup      bool
+	}{
+		{"not JSON", "story", false}, {"extra document", `{"action":"answer","text":"a"} {}`, false},
+		{"unknown field", `{"action":"answer","text":"a","rules":"new"}`, false},
+		{"wrong action", `{"action":"conclude","text":"a"}`, false},
+		{"empty answer", `{"action":"answer","text":" "}`, false},
+		{"rewrite character", `{"action":"answer","text":"a","character":{"name":"b"}}`, false},
+		{"bad character count", `{"action":"create_character","character":{"name":"a","answers":[]}}`, true},
+		{"empty character answer", `{"action":"create_character","character":{"name":"a","answers":["","b"]}}`, true},
+		{"extra character text", `{"action":"create_character","text":"extra","character":{"name":"a","answers":["a","b"]}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := engine(t)
+			if !tc.setup {
+				for e.View().Phase == game.Setup {
+					c, _ := (player.Fake{}).Act(context.Background(), e.View())
+					c.ID = fmt.Sprint(e.View().Revision)
+					if _, err := e.Apply(c); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			m := player.Model{Config: llm.DefaultConfig(), Scenario: e.Scenario(), State: e.Snapshot(), Client: generator(func(context.Context, llm.Request) (llm.Result, error) { return llm.Result{Content: tc.body}, nil })}
+			if _, err := m.Act(context.Background(), e.View()); err == nil {
+				t.Fatal("invalid operation accepted")
+			}
+		})
+	}
+}
+func TestInputAndOutputLimits(t *testing.T) {
+	e := engine(t)
+	calls := 0
+	m := player.Model{Config: llm.DefaultConfig(), Scenario: e.Scenario(), State: e.Snapshot(), Client: generator(func(ctx context.Context, r llm.Request) (llm.Result, error) {
+		calls++
+		c, _ := (player.Fake{}).Act(ctx, e.View())
+		return llm.Result{Content: content(c)}, nil
+	})}
+	m.Config.MaxInputBytes = 1
+	if _, err := m.Act(context.Background(), e.View()); err == nil || calls != 0 {
+		t.Fatal("input limit did not stop before API call")
+	}
+	m.Config = llm.DefaultConfig()
+	m.Config.MaxOutputChars = 1
+	if _, err := m.Act(context.Background(), e.View()); err == nil {
+		t.Fatal("output limit ignored")
+	}
+}

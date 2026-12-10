@@ -1,0 +1,253 @@
+// Package session coordinates candidate operations and durable commits.
+package session
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"katha/internal/game"
+	"katha/internal/llm"
+)
+
+const FormatVersion = 1
+const (
+	Manual   = "manual"
+	Fake     = "fake"
+	DeepSeek = "deepseek"
+)
+
+type PlayerConfig struct {
+	PlayerID     string
+	Backend      string
+	RoleID       string     `json:",omitempty"`
+	Instructions string     `json:",omitempty"`
+	Generation   llm.Config `json:",omitempty"`
+}
+type Generation struct {
+	CommandID string
+	PlayerID  string
+	Provider  string
+	Model     string
+	Usage     llm.Usage
+}
+type Checkpoint struct {
+	FormatVersion  int            `json:"format_version"`
+	GameID         string         `json:"game_id"`
+	Seed           int64          `json:"seed"`
+	Scenario       game.Scenario  `json:"scenario"`
+	ScenarioSHA256 string         `json:"scenario_sha256"`
+	Players        []PlayerConfig `json:"players"`
+	State          game.State     `json:"state"`
+	Generations    []Generation   `json:"generations,omitempty"`
+}
+type Store interface{ Save(Checkpoint) error }
+type Session struct {
+	checkpoint        Checkpoint
+	engine            *game.Engine
+	store             Store
+	pending           *game.Engine
+	pendingGeneration *Generation
+}
+
+var ErrPending = errors.New("an operation is waiting to be saved")
+
+func HashScenario(s game.Scenario) string {
+	data, _ := json.Marshal(s) // Scenario contains only JSON-safe concrete values.
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func New(s game.Scenario, players []game.Player, configs []PlayerConfig, seed int64, store Store) (*Session, error) {
+	e, err := game.New(s, players, seed)
+	if err != nil {
+		return nil, err
+	}
+	if store == nil {
+		return nil, fmt.Errorf("a save store is required")
+	}
+	id := make([]byte, 16)
+	if _, err = rand.Read(id); err != nil {
+		return nil, err
+	}
+	cp := Checkpoint{FormatVersion: FormatVersion, GameID: hex.EncodeToString(id), Seed: seed,
+		Scenario: e.Scenario(), ScenarioSHA256: HashScenario(s), Players: append([]PlayerConfig(nil), configs...), State: e.Snapshot()}
+	if err = validateConfigs(cp); err != nil {
+		return nil, err
+	}
+	if err = store.Save(cp); err != nil {
+		return nil, fmt.Errorf("save new game: %w", err)
+	}
+	return &Session{checkpoint: cp, engine: e, store: store}, nil
+}
+
+func Restore(cp Checkpoint, store Store) (*Session, error) {
+	if store == nil {
+		return nil, fmt.Errorf("a save store is required")
+	}
+	if err := validateConfigs(cp); err != nil {
+		return nil, err
+	}
+	e, err := game.Restore(cp.Scenario, cp.State)
+	if err != nil {
+		return nil, err
+	}
+	cp.Scenario = e.Scenario()
+	cp.State = e.Snapshot()
+	cp.Players = append([]PlayerConfig(nil), cp.Players...)
+	cp.Generations = slices.Clone(cp.Generations)
+	return &Session{checkpoint: cp, engine: e, store: store}, nil
+}
+
+func validateConfigs(cp Checkpoint) error {
+	if cp.FormatVersion != FormatVersion {
+		return fmt.Errorf("unsupported save format %d", cp.FormatVersion)
+	}
+	if len(cp.GameID) != 32 {
+		return fmt.Errorf("invalid game ID")
+	}
+	if _, err := hex.DecodeString(cp.GameID); err != nil {
+		return fmt.Errorf("invalid game ID: %w", err)
+	}
+	if HashScenario(cp.Scenario) != cp.ScenarioSHA256 {
+		return fmt.Errorf("scenario snapshot checksum mismatch")
+	}
+	if len(cp.Players) != len(cp.State.Players) {
+		return fmt.Errorf("saved player configuration count mismatch")
+	}
+	for i, cfg := range cp.Players {
+		if cfg.PlayerID != cp.State.Players[i].ID {
+			return fmt.Errorf("saved player configuration order mismatch")
+		}
+		if cfg.Backend != Manual && cfg.Backend != Fake && cfg.Backend != DeepSeek {
+			return fmt.Errorf("unsupported player backend %q", cfg.Backend)
+		}
+		if cp.State.Players[i].Human != (cfg.Backend == Manual) {
+			return fmt.Errorf("player backend does not match human seat")
+		}
+		if cfg.RoleID != "" && cfg.RoleID != cp.State.Players[i].RoleID {
+			return fmt.Errorf("saved role configuration mismatch")
+		}
+		if cfg.Backend == DeepSeek {
+			if err := cfg.Generation.Validate(); err != nil {
+				return fmt.Errorf("player %s: %w", cfg.PlayerID, err)
+			}
+			maxTurns := 0
+			for _, stage := range cp.Scenario.Stages {
+				maxTurns += stage.Turns
+			}
+			if cp.Scenario.Ending.Mode == game.FixedTurns {
+				maxTurns = cp.Scenario.Ending.AfterTurns
+			}
+			if cfg.Generation.MaxTurns < maxTurns {
+				return fmt.Errorf("player %s: max_turns must cover this scenario's possible %d turns", cfg.PlayerID, maxTurns)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, g := range cp.Generations {
+		if seen[g.CommandID] {
+			return fmt.Errorf("duplicate generation metadata")
+		}
+		seen[g.CommandID] = true
+		if g.Usage.PromptTokens < 0 || g.Usage.CompletionTokens < 0 || g.Usage.TotalTokens < 0 || g.Usage.DurationMS < 0 {
+			return fmt.Errorf("invalid generation usage")
+		}
+		valid := false
+		for _, r := range cp.State.Records {
+			if r.CommandID == g.CommandID && r.PlayerID == g.PlayerID {
+				for _, cfg := range cp.Players {
+					if cfg.PlayerID == g.PlayerID && cfg.Backend == DeepSeek && g.Provider == DeepSeek && g.Model == cfg.Generation.Model {
+						valid = true
+					}
+				}
+			}
+		}
+		if !valid {
+			return fmt.Errorf("generation metadata does not match an accepted LLM operation")
+		}
+	}
+	return nil
+}
+
+func (s *Session) View() game.View         { return s.engine.View() }
+func (s *Session) Snapshot() game.State    { return s.engine.Snapshot() }
+func (s *Session) Scenario() game.Scenario { return s.engine.Scenario() }
+func (s *Session) Backend(id string) string {
+	for _, p := range s.checkpoint.Players {
+		if p.PlayerID == id {
+			return p.Backend
+		}
+	}
+	return ""
+}
+func (s *Session) CommandID() string {
+	return fmt.Sprintf("%s-%d", s.checkpoint.GameID, s.engine.Snapshot().Revision)
+}
+func (s *Session) HasPending() bool { return s.pending != nil }
+func (s *Session) PlayerConfig(id string) PlayerConfig {
+	for _, cfg := range s.checkpoint.Players {
+		if cfg.PlayerID == id {
+			return cfg
+		}
+	}
+	return PlayerConfig{}
+}
+func (s *Session) Checkpoint() Checkpoint {
+	cp := s.checkpoint
+	cp.Scenario = s.engine.Scenario()
+	cp.State = s.engine.Snapshot()
+	cp.Players = append([]PlayerConfig(nil), cp.Players...)
+	cp.Generations = slices.Clone(cp.Generations)
+	return cp
+}
+
+// Submit retains a failed candidate in memory, without advancing the committed
+// engine. RetrySave reuses it and never asks a player to generate again.
+func (s *Session) Submit(c game.Command) error {
+	return s.submit(c, nil)
+}
+func (s *Session) SubmitGenerated(c game.Command, usage llm.Usage) error {
+	cfg := s.PlayerConfig(c.PlayerID)
+	if cfg.Backend != DeepSeek {
+		return fmt.Errorf("generation is only valid for LLM players")
+	}
+	if usage.PromptTokens < 0 || usage.CompletionTokens < 0 || usage.TotalTokens < 0 || usage.DurationMS < 0 {
+		return fmt.Errorf("invalid generation usage")
+	}
+	return s.submit(c, &Generation{CommandID: c.ID, PlayerID: c.PlayerID, Provider: DeepSeek, Model: cfg.Generation.Model, Usage: usage})
+}
+func (s *Session) submit(c game.Command, generation *Generation) error {
+	if s.pending != nil {
+		return ErrPending
+	}
+	candidate := s.engine.Clone()
+	if _, err := candidate.Apply(c); err != nil {
+		return err
+	}
+	s.pending = candidate
+	s.pendingGeneration = generation
+	return s.RetrySave()
+}
+func (s *Session) RetrySave() error {
+	if s.pending == nil {
+		return nil
+	}
+	cp := s.checkpoint
+	cp.State = s.pending.Snapshot()
+	if s.pendingGeneration != nil {
+		cp.Generations = append(slices.Clone(cp.Generations), *s.pendingGeneration)
+	}
+	if err := s.store.Save(cp); err != nil {
+		return fmt.Errorf("save operation: %w", err)
+	}
+	s.engine = s.pending
+	s.pending = nil
+	s.pendingGeneration = nil
+	s.checkpoint = cp
+	return nil
+}

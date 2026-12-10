@@ -1,0 +1,22 @@
+schema_version: 1
+# Shared defaults; actual choices are copied into the game save.
+llm:
+  model: deepseek-flash
+  temperature: 0.8
+  max_tokens: 2048
+  timeout_seconds: 90
+  max_input_bytes: 128000
+  max_output_chars: 1200
+  max_turns: 24
+players:
+  - id: human
+    backend: manual
+    role_id: debtor
+  - id: navigator
+    backend: deepseek
+    role_id: navigator
+    instructions: 你習慣觀察具體細節，對自己的判斷很有信心，卻不輕易承認恐懼。
+  - id: passenger
+    backend: deepseek
+    role_id: passenger
+    instructions: 你重視人與人的關係，回答時直接表達感受，並讓自己的動機逐步浮現。

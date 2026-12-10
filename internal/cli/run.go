@@ -1,0 +1,308 @@
+// Package cli implements the local game interface; it contains no game rules.
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+
+	"katha/internal/config"
+	"katha/internal/game"
+	"katha/internal/llm"
+	"katha/internal/llm/deepseek"
+	"katha/internal/player"
+	"katha/internal/scenario"
+	"katha/internal/session"
+	"katha/internal/storage"
+)
+
+func Run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	return run(ctx, args, in, out, func() (llm.Client, error) { return deepseek.New(os.Getenv("DEEPSEEK_API_KEY"), deepseek.Endpoint, nil) })
+}
+func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeClient func() (llm.Client, error)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprintln(out, "Katha\n  new     建立遊戲（真人＋DeepSeek 或假玩家）\n  resume  從 JSON 存檔繼續\n  export  匯出已接受的故事\n使用 <指令> -h 查看選項。輸入 /quit 或按 Ctrl+C 可離開。")
+		return nil
+	}
+	command := args[0]
+	if command != "new" && command != "resume" && command != "export" {
+		return fmt.Errorf("unknown command %q", command)
+	}
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(out)
+	save := flags.String("save", "saves/game.json", "JSON 存檔路徑；new 不覆寫現有遊戲")
+	var resource *string
+	var count, human *int
+	var seed *int64
+	var configPath, backend, model *string
+	if command == "new" {
+		resource = flags.String("scenario", "scenarios/last_voyage.yaml", "YAML 劇本路徑")
+		count = flags.Int("players", 0, "玩家數，0 使用劇本下限")
+		human = flags.Int("human-seat", 1, "真人座位，從 1 起算；0 為全假玩家")
+		seed = flags.Int64("seed", 1, "牌序種子")
+		configPath = flags.String("config", "", "玩家與 LLM 執行設定 YAML")
+		backend = flags.String("backend", session.Fake, "自動玩家：fake 或 deepseek")
+		model = flags.String("model", llm.DefaultConfig().Model, "DeepSeek 模型名稱")
+	}
+	var output *string
+	if command == "export" {
+		output = flags.String("out", "", "故事輸出路徑，預設 <save>.story.md")
+	} else {
+		output = flags.String("export", "", "完成時匯出路徑，預設 <save>.story.md")
+	}
+	if err := flags.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected positional arguments: %v", flags.Args())
+	}
+	file := storage.File{Path: *save}
+	var s *session.Session
+	var client llm.Client
+	var err error
+	if command == "new" {
+		if _, err = os.Lstat(*save); err == nil {
+			return fmt.Errorf("存檔已存在；請使用 resume 或指定另一個 -save 路徑")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		var spec game.Scenario
+		spec, err = scenario.LoadFile(*resource)
+		if err != nil {
+			return err
+		}
+		var configs []session.PlayerConfig
+		if *configPath != "" {
+			conflict := ""
+			flags.Visit(func(f *flag.Flag) {
+				switch f.Name {
+				case "players", "human-seat", "backend", "model":
+					conflict = f.Name
+				}
+			})
+			if conflict != "" {
+				return fmt.Errorf("-config cannot be combined with -%s", conflict)
+			}
+			configs, err = config.LoadFile(*configPath)
+			if err != nil {
+				return err
+			}
+		} else if *backend != session.Fake && *backend != session.DeepSeek {
+			return fmt.Errorf("backend must be fake or deepseek")
+		}
+		n := *count
+		if *configPath != "" {
+			n = len(configs)
+		}
+		if n == 0 {
+			n = spec.Players.Min
+		}
+		if n < spec.Players.Min || n > spec.Players.Max {
+			return fmt.Errorf("players must be between %d and %d", spec.Players.Min, spec.Players.Max)
+		}
+		if *human < 0 || *human > n {
+			return fmt.Errorf("human-seat must be between 0 and %d", n)
+		}
+		var seats []game.Player
+		for i := 0; i < n; i++ {
+			var cfg session.PlayerConfig
+			if *configPath != "" {
+				cfg = configs[i]
+			} else {
+				cfg = session.PlayerConfig{PlayerID: fmt.Sprintf("player-%d", i+1), Backend: *backend}
+				if *human == i+1 {
+					cfg.Backend = session.Manual
+				}
+				if cfg.Backend == session.DeepSeek {
+					cfg.Generation = llm.DefaultConfig()
+					cfg.Generation.Model = *model
+				}
+			}
+			if cfg.RoleID == "" {
+				cfg.RoleID = spec.Roles[i].ID
+			}
+			seats = append(seats, game.Player{ID: cfg.PlayerID, RoleID: cfg.RoleID, Human: cfg.Backend == session.Manual})
+			if *configPath != "" {
+				configs[i] = cfg
+			} else {
+				configs = append(configs, cfg)
+			}
+		}
+		if hasModels(configs) {
+			client, err = makeClient()
+			if err != nil {
+				return err
+			}
+		}
+		s, err = session.New(spec, seats, configs, *seed, file)
+	} else {
+		var cp session.Checkpoint
+		cp, err = file.Load()
+		if err == nil {
+			s, err = session.Restore(cp, file)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	storyPath := *output
+	if storyPath == "" {
+		storyPath = *save + ".story.md"
+	}
+	if command == "export" {
+		if err = storage.Export(storyPath, session.Story(s.Checkpoint())); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "故事已匯出：", storyPath)
+		return nil
+	}
+	if client == nil && s.View().Phase != game.Finished && hasModels(s.Checkpoint().Players) {
+		client, err = makeClient()
+		if err != nil {
+			return err
+		}
+	}
+	fmt.Fprintf(out, "%s\n%s\n\n存檔：%s\n輸入 /quit 可離開。\n", s.Scenario().Title, s.Scenario().Premise, *save)
+	for _, cfg := range s.Checkpoint().Players {
+		if cfg.Backend == session.DeepSeek {
+			fmt.Fprintf(out, "%s：DeepSeek %s\n", cfg.PlayerID, cfg.Generation.Model)
+		} else {
+			fmt.Fprintf(out, "%s：%s\n", cfg.PlayerID, cfg.Backend)
+		}
+	}
+	if command == "resume" {
+		fmt.Fprintln(out, "\n已保存的故事：\n"+session.Story(s.Checkpoint()))
+	}
+	t := newTerminal(ctx, in, out)
+	if err = playWithClient(ctx, s, t, *save, client); err != nil {
+		return err
+	}
+	if s.View().Phase == game.Finished {
+		if err = storage.Export(storyPath, session.Story(s.Checkpoint())); err != nil {
+			return fmt.Errorf("遊戲已完成且已存檔，但故事匯出失敗；可另用 export 指令：%w", err)
+		}
+		fmt.Fprintln(out, "故事已完成並匯出：", storyPath)
+	}
+	return nil
+}
+
+func play(ctx context.Context, s *session.Session, t *terminal, path string) error {
+	return playWithClient(ctx, s, t, path, nil)
+}
+func hasModels(configs []session.PlayerConfig) bool {
+	for _, c := range configs {
+		if c.Backend == session.DeepSeek {
+			return true
+		}
+	}
+	return false
+}
+func playWithClient(ctx context.Context, s *session.Session, t *terminal, path string, client llm.Client) error {
+	for s.View().Phase != game.Finished || s.HasPending() {
+		if s.HasPending() {
+			choice, err := t.read(ctx, "寫入尚未成功。輸入 retry 重試；/quit 離開（本次候選操作將遺失） > ")
+			if err != nil {
+				return fmt.Errorf("候選操作尚未保存；磁碟仍是上一筆成功存檔：%w", err)
+			}
+			if choice != "retry" {
+				fmt.Fprintln(t.out, "請輸入 retry 或 /quit。")
+				continue
+			}
+			if err = s.RetrySave(); err != nil {
+				fmt.Fprintln(t.out, "存檔失敗：", err)
+				continue
+			}
+			showAccepted(s, t.out)
+			continue
+		}
+		if ctx.Err() != nil {
+			fmt.Fprintln(t.out, "已停止；可從最後成功存檔繼續：", path)
+			return nil
+		}
+		v := s.View()
+		fmt.Fprintf(t.out, "\n[%s] %s｜%s\n", phaseLabel(v.Phase), v.PlayerID, v.Role.Title)
+		if v.Prompt != "" {
+			fmt.Fprintln(t.out, v.Prompt)
+		}
+		var adapter player.Player = player.Fake{}
+		backend := s.Backend(v.PlayerID)
+		var usage llm.Usage
+		if backend == session.Manual {
+			adapter = t
+		} else if backend == session.DeepSeek {
+			cfg := s.PlayerConfig(v.PlayerID)
+			adapter = player.Model{Client: client, Config: cfg.Generation, Instructions: cfg.Instructions, Scenario: s.Scenario(), State: s.Snapshot(), Observe: func(u llm.Usage) {
+				usage = u
+				fmt.Fprintf(t.out, "LLM 用量：輸入 %d／輸出 %d tokens，耗時 %d ms\n", u.PromptTokens, u.CompletionTokens, u.DurationMS)
+			}}
+		}
+		c, err := adapter.Act(ctx, v)
+		if err != nil {
+			if errors.Is(err, errQuit) || errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
+				fmt.Fprintln(t.out, "已離開；已接受操作均已存檔：", path)
+				return nil
+			}
+			if backend == session.DeepSeek {
+				fmt.Fprintln(t.out, "LLM 操作未接受：", err)
+				for {
+					choice, readErr := t.read(ctx, "輸入 retry 重新呼叫；/quit 離開，目前回合保持不變 > ")
+					if readErr != nil {
+						if errors.Is(readErr, errQuit) || errors.Is(readErr, io.EOF) || errors.Is(readErr, context.Canceled) {
+							fmt.Fprintln(t.out, "已離開；可從原回合繼續：", path)
+							return nil
+						}
+						return readErr
+					}
+					if choice == "retry" {
+						break
+					}
+					fmt.Fprintln(t.out, "請輸入 retry 或 /quit。")
+				}
+				continue
+			}
+			return err
+		}
+		c.ID = s.CommandID()
+		if backend == session.DeepSeek {
+			err = s.SubmitGenerated(c, usage)
+		} else {
+			err = s.Submit(c)
+		}
+		if err != nil {
+			if s.HasPending() {
+				fmt.Fprintln(t.out, "存檔失敗：", err)
+				continue
+			}
+			return err
+		}
+		showAccepted(s, t.out)
+	}
+	return nil
+}
+func phaseLabel(p game.Phase) string {
+	return map[game.Phase]string{game.Setup: "建立角色", game.Answer: "回答問題", game.FollowUp: "追問或補充", game.Reply: "回應追問", game.Finale: "結局", game.Finished: "完成"}[p]
+}
+func showAccepted(s *session.Session, out io.Writer) {
+	state := s.Snapshot()
+	r := state.Records[len(state.Records)-1]
+	fmt.Fprintf(out, "已存檔 #%d｜%s｜%s\n", state.Revision, r.PlayerID, r.Action)
+	if r.Action == game.CreateCharacter {
+		fmt.Fprintln(out, r.Character.Name)
+		for _, a := range r.Character.Answers {
+			fmt.Fprintln(out, a)
+		}
+	} else if r.Text != "" {
+		fmt.Fprintln(out, r.Text)
+	}
+}
