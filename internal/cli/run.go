@@ -15,6 +15,7 @@ import (
 	"katha/internal/game"
 	"katha/internal/llm"
 	"katha/internal/llm/deepseek"
+	"katha/internal/llm/localllm"
 	"katha/internal/player"
 	"katha/internal/scenario"
 	"katha/internal/session"
@@ -51,6 +52,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 	var maxTurns *int
 	var seed *int64
 	var configPath, backend, model *string
+	var baseURL *string
 	var personaPath *string
 	if command == "new" {
 		resource = flags.String("scenario", "scenarios/last_voyage.yaml", "YAML 劇本路徑")
@@ -60,8 +62,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 		seed = flags.Int64("seed", 0, "隨機種子；省略時每局隨機，指定值可重現")
 		configPath = flags.String("config", "", "LLM 供應商與生成參數 YAML，不定義玩家")
 		personaPath = flags.String("personas", "", "可選的性格池 YAML，與 LLM 來源無關")
-		backend = flags.String("backend", session.Fake, "自動玩家：fake 或 deepseek")
-		model = flags.String("model", llm.DefaultConfig().Model, "DeepSeek 模型名稱")
+		backend = flags.String("backend", session.Fake, "自動玩家：fake、deepseek 或 localllm")
+		model = flags.String("model", "", "模型名稱／server alias，依來源使用預設")
+		baseURL = flags.String("base-url", "", "localllm API 根網址，例如 http://127.0.0.1:8080/v1")
 	}
 	var output *string
 	if command == "export" {
@@ -80,7 +83,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 	}
 	file := storage.File{Path: *save}
 	var s *session.Session
-	var client llm.Client
+	var clients map[string]llm.Client
 	var err error
 	if command == "new" {
 		explicitSeed := false
@@ -108,6 +111,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 		}
 		var configs []session.PlayerConfig
 		settings := llm.DefaultConfig()
+		connection, apiKeyEnv := "", ""
 		controller := *backend
 		backendSet, modelSet := false, false
 		flags.Visit(func(f *flag.Flag) {
@@ -124,16 +128,34 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 				return loadErr
 			}
 			settings = profile.Settings()
+			connection, apiKeyEnv = profile.BaseURL, profile.APIKeyEnv
 			if !backendSet {
 				controller = profile.Provider
+			}
+		}
+		if controller == session.LocalLLM && *configPath == "" {
+			settings.Model = localllm.DefaultModel
+		}
+		if controller == session.LocalLLM && connection == "" {
+			connection = localllm.DefaultBaseURL
+		}
+		if *baseURL != "" {
+			if controller != session.LocalLLM {
+				return fmt.Errorf("-base-url 僅適用 localllm")
+			}
+			connection = *baseURL
+		}
+		if controller == session.LocalLLM {
+			if err := localllm.ValidateBaseURL(connection); err != nil {
+				return err
 			}
 		}
 		if modelSet {
 			settings.Model = *model
 		}
 		settings.MaxTurns = *maxTurns
-		if controller != session.Fake && controller != session.DeepSeek {
-			return fmt.Errorf("backend must be fake or deepseek")
+		if controller != session.Fake && !session.IsModel(controller) {
+			return fmt.Errorf("backend must be fake, deepseek or localllm")
 		}
 		n := *count
 		if n == 0 {
@@ -151,8 +173,12 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 			if *human == i+1 {
 				cfg.Backend = session.Manual
 			}
-			if cfg.Backend == session.DeepSeek {
+			if session.IsModel(cfg.Backend) {
 				cfg.Generation = settings
+				if cfg.Backend == session.LocalLLM {
+					cfg.BaseURL = connection
+					cfg.APIKeyEnv = apiKeyEnv
+				}
 			}
 			seats = append(seats, game.Player{ID: cfg.PlayerID, RoleID: cfg.RoleID, Human: cfg.Backend == session.Manual})
 			configs = append(configs, cfg)
@@ -168,7 +194,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 			}
 		}
 		if hasModels(configs) {
-			client, err = makeClient()
+			clients, err = sessionClients(configs, makeClient)
 			if err != nil {
 				return err
 			}
@@ -195,16 +221,16 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 		fmt.Fprintln(out, "故事已匯出：", storyPath)
 		return nil
 	}
-	if client == nil && s.View().Phase != game.Finished && hasModels(s.Checkpoint().Players) {
-		client, err = makeClient()
+	if clients == nil && s.View().Phase != game.Finished && hasModels(s.Checkpoint().Players) {
+		clients, err = sessionClients(s.Checkpoint().Players, makeClient)
 		if err != nil {
 			return err
 		}
 	}
 	fmt.Fprintf(out, "%s\n%s\n\n存檔：%s\n輸入 /quit 可離開。\n", s.Scenario().Title, s.Scenario().Premise, *save)
 	for _, cfg := range s.Checkpoint().Players {
-		if cfg.Backend == session.DeepSeek {
-			fmt.Fprintf(out, "%s：DeepSeek %s\n", cfg.PlayerID, cfg.Generation.Model)
+		if session.IsModel(cfg.Backend) {
+			fmt.Fprintf(out, "%s：%s / %s\n", cfg.PlayerID, cfg.Backend, cfg.Generation.Model)
 		} else {
 			fmt.Fprintf(out, "%s：%s\n", cfg.PlayerID, cfg.Backend)
 		}
@@ -224,7 +250,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 		}
 		return err
 	}
-	if err = playWithClient(ctx, s, t, *save, client); err != nil {
+	if err = playWithClients(ctx, s, t, *save, func(id string) llm.Client { return clients[id] }); err != nil {
 		return err
 	}
 	if s.View().Phase == game.Finished {
@@ -241,13 +267,16 @@ func play(ctx context.Context, s *session.Session, t *terminal, path string) err
 }
 func hasModels(configs []session.PlayerConfig) bool {
 	for _, c := range configs {
-		if c.Backend == session.DeepSeek {
+		if session.IsModel(c.Backend) {
 			return true
 		}
 	}
 	return false
 }
 func playWithClient(ctx context.Context, s *session.Session, t *terminal, path string, client llm.Client) error {
+	return playWithClients(ctx, s, t, path, func(string) llm.Client { return client })
+}
+func playWithClients(ctx context.Context, s *session.Session, t *terminal, path string, clientFor func(string) llm.Client) error {
 	for s.View().Phase != game.Finished || s.HasPending() {
 		if s.HasPending() {
 			choice, err := t.read(ctx, "寫入尚未成功。輸入 retry 重試；/quit 離開（本次候選操作將遺失） > ")
@@ -299,9 +328,9 @@ func playWithClient(ctx context.Context, s *session.Session, t *terminal, path s
 		var perspective llm.Perspective
 		if backend == session.Manual {
 			adapter = t
-		} else if backend == session.DeepSeek {
+		} else if session.IsModel(backend) {
 			cfg := s.PlayerConfig(v.PlayerID)
-			adapter = player.Model{Client: client, Config: cfg.Generation, Instructions: cfg.Instructions, Scenario: s.Scenario(), State: s.Snapshot(), OwnPerspective: s.Perspective(v.PlayerID), DisableFormatRepair: !t.formatRepair, OnFormatRepair: func(code string) {
+			adapter = player.Model{Client: clientFor(v.PlayerID), Config: cfg.Generation, Instructions: cfg.Instructions, Scenario: s.Scenario(), State: s.Snapshot(), OwnPerspective: s.Perspective(v.PlayerID), DisableFormatRepair: !t.formatRepair, OnFormatRepair: func(code string) {
 				fmt.Fprintf(t.out, "LLM 正在補正輸出格式一次（%s），不重新創作已合法的故事。\n", code)
 			}, UpdatePerspective: func(p llm.Perspective) { perspective = p }, Observe: func(u llm.Usage) {
 				usage = u
@@ -317,7 +346,7 @@ func playWithClient(ctx context.Context, s *session.Session, t *terminal, path s
 				fmt.Fprintln(t.out, "已離開；已接受操作均已存檔：", path)
 				return nil
 			}
-			if backend == session.DeepSeek {
+			if session.IsModel(backend) {
 				fmt.Fprintln(t.out, "LLM 操作未接受：", err)
 				for {
 					choice, readErr := t.read(ctx, "輸入 retry 重新呼叫；/quit 離開，目前回合保持不變 > ")
@@ -338,7 +367,7 @@ func playWithClient(ctx context.Context, s *session.Session, t *terminal, path s
 			return err
 		}
 		c.ID = s.CommandID()
-		if backend == session.DeepSeek {
+		if session.IsModel(backend) {
 			err = s.SubmitGeneratedWithPerspective(c, usage, perspective)
 		} else {
 			err = s.Submit(c)

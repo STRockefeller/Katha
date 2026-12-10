@@ -43,8 +43,9 @@ go run ./cmd/katha validate -scenario scenarios/my-story.yaml
 | --- | --- | --- |
 | `-scenario` | scenarios/last_voyage.yaml | 本局劇本；乾淨下載後請先複製範例，或明確指定路徑 |
 | `-config` | 不讀設定檔 | LLM profile；提供時自動玩家預設使用其 provider |
-| `-backend` | 無 config 時為 fake | 自動玩家來源；明確指定時覆寫 profile，支援 fake、deepseek |
-| `-model` | 無 config 時為 deepseek-flash | 明確指定時覆寫 profile 的模型 |
+| `-backend` | 無 config 時為 fake | 自動玩家來源；明確指定時覆寫 profile，支援 fake、deepseek、localllm |
+| `-model` | 依來源 | deepseek-flash 或 local-model；明確指定時覆寫 profile 的模型 |
+| `-base-url` | localllm 為 http://127.0.0.1:8080/v1 | 只供本機相容接口使用，覆寫 profile 位址 |
 | `-players` | 劇本 players.min | 本局人數，必須在劇本允許範圍 |
 | `-human-seat` | 1 | 真人座位，1 起算；0 為全 AI／假玩家 |
 | `-personas` | 不使用性格池 | 可選，從獨立池抽選，真人與 AI 都適用 |

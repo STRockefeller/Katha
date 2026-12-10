@@ -1,6 +1,6 @@
 # Katha
 
-以 Go 實作的共同敘事遊戲。支援最多一名真人與多個 DeepSeek 玩家，也可用假玩家離線測試。包含隨機角色與發言順序、有限追問、兩種結局、自動存檔與中斷恢復。
+以 Go 實作的共同敘事遊戲。支援最多一名真人與多個 DeepSeek／llama-server 本機玩家，也可用假玩家離線測試。包含隨機角色與發言順序、有限追問、兩種結局、自動存檔與中斷恢復。
 
 ## 設定分工
 
@@ -47,6 +47,16 @@ go run ./cmd/katha new -config configs/my-llm.yaml -scenario scenarios/my-story.
 go run ./cmd/katha new -scenario scenarios/my-story.yaml -backend fake -human-seat 0 -auto-advance -save saves/offline.json
 ```
 
+## 使用本機 LLM
+
+若要改用本機測試，先依 [llama-server 指南](docs/local-llm.md) 啟動 server，使用 `provider: localllm` 設定及新存檔：
+
+```powershell
+go run ./cmd/katha new -backend localllm -base-url http://127.0.0.1:8080/v1 -model local-model -human-seat 0 -save saves/local-game.json
+```
+
+本機來源不需要 DeepSeek 金鑰，不會因失敗轉用付費來源。舊 DeepSeek 存檔的來源保持不變。
+
 ## 繼續與匯出
 
 每次接受操作後自動存檔。預設每段按 Enter 繼續；`/quit`、Ctrl+C 或 EOF 可離開，批次執行可加 `-auto-advance`。
@@ -64,6 +74,7 @@ go run ./cmd/katha export -save saves/game.json -out stories/game.md
 
 - [使用者資源指南與全部開局參數](docs/authoring.md)
 - [LLM 設定 v2：模型、限制、覆寫及舊版遷移](docs/llm-config.md)
+- [llama-server 本機接口、部署與測試](docs/local-llm.md)
 - [獨立性格池：格式、抽選、真人使用方式](docs/personas.md)
 - [劇本 v1：完整欄位、卡牌、階段與兩種結局](docs/scenario-format.md)
 

@@ -1,0 +1,12 @@
+schema_version: 2
+provider: localllm
+base_url: http://127.0.0.1:8080/v1
+# Only if llama-server uses --api-key:
+# api_key_env: LOCAL_LLM_API_KEY
+llm:
+  model: local-model
+  temperature: 0.8
+  max_tokens: 2048
+  timeout_seconds: 180
+  max_input_bytes: 48000
+  max_output_chars: 1200

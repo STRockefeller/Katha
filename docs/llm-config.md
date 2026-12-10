@@ -23,9 +23,11 @@ llm:
 | 欄位 | 必要性／預設 | 限制與用途 |
 | --- | --- | --- |
 | schema_version | 必填，2 | 舊版 1 需遷移 |
-| provider | 必填 | 目前只實作 deepseek 轉接層 |
+| provider | 必填 | deepseek 或 localllm（llama-server 相容接口） |
+| base_url | localllm 選填 | 預設 http://127.0.0.1:8080/v1，保存於本局快照 |
+| api_key_env | localllm 選填 | 本機驗證金鑰的環境變數名稱，省略時不送 Authorization |
 | llm | 可省略，套用程式預設 | 其中每個省略的欄位也各自使用預設 |
-| llm.model | deepseek-flash | 非空；實際支援哪些模型由供應商決定 |
+| llm.model | 依來源 | deepseek-flash 或本機 local-model；實際模型／alias 由服務決定 |
 | llm.temperature | 0.8 | 0～2，0 是有效覆寫 |
 | llm.max_tokens | 2048 | 1～393216，單次生成 token 上限 |
 | llm.timeout_seconds | 90 | 1～600，包含讀取回應的 HTTP 呼叫時限 |
@@ -36,7 +38,7 @@ max_input_bytes 不是精確的 token 數；模型的實際上下文限制仍可
 
 不要加入 players、human_seat、role_id、instructions、personas、max_turns 或 api_key。這些不是 profile 欄位：控制方式與回合上限使用開局參數；性格另寫 [性格池](personas.md)；角色背景與問答放 [劇本](scenario-format.md)。
 
-目前每局所有新建 LLM 座位使用同一份有效 profile。未來新增其他供應商轉接層時，只需更換 provider/model profile；劇本、性格池與玩家數設定不需要依供應商改寫。這不代表目前已支援其他供應商。
+目前每局所有新建 LLM 座位使用同一份有效 profile。支援 DeepSeek 與 [llama-server 本機接口](local-llm.md)；localllm 的模型預設為 local-model，對應 server alias，不會套用 DeepSeek 模型。換來源時劇本、性格池與玩家數設定不需要改寫。其他來源仍需新增對應轉接層。
 
 ## 使用與覆寫
 

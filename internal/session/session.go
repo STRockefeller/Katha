@@ -12,6 +12,7 @@ import (
 
 	"katha/internal/game"
 	"katha/internal/llm"
+	"katha/internal/llm/localllm"
 )
 
 const FormatVersion = 1
@@ -19,7 +20,10 @@ const (
 	Manual   = "manual"
 	Fake     = "fake"
 	DeepSeek = "deepseek"
+	LocalLLM = "localllm"
 )
+
+func IsModel(backend string) bool { return backend == DeepSeek || backend == LocalLLM }
 
 type PlayerConfig struct {
 	PlayerID     string
@@ -27,6 +31,8 @@ type PlayerConfig struct {
 	RoleID       string     `json:",omitempty"`
 	Instructions string     `json:",omitempty"`
 	Generation   llm.Config `json:",omitempty"`
+	BaseURL      string     `json:",omitempty"`
+	APIKeyEnv    string     `json:",omitempty"`
 }
 type Generation struct {
 	CommandID string
@@ -126,7 +132,7 @@ func validateConfigs(cp Checkpoint) error {
 		if cfg.PlayerID != cp.State.Players[i].ID {
 			return fmt.Errorf("saved player configuration order mismatch")
 		}
-		if cfg.Backend != Manual && cfg.Backend != Fake && cfg.Backend != DeepSeek {
+		if cfg.Backend != Manual && cfg.Backend != Fake && !IsModel(cfg.Backend) {
 			return fmt.Errorf("unsupported player backend %q", cfg.Backend)
 		}
 		if cp.State.Players[i].Human != (cfg.Backend == Manual) {
@@ -135,7 +141,15 @@ func validateConfigs(cp Checkpoint) error {
 		if cfg.RoleID != "" && cfg.RoleID != cp.State.Players[i].RoleID {
 			return fmt.Errorf("saved role configuration mismatch")
 		}
-		if cfg.Backend == DeepSeek {
+		if cfg.Backend == LocalLLM {
+			if err := localllm.ValidateKeyEnv(cfg.APIKeyEnv); err != nil {
+				return err
+			}
+			if err := localllm.ValidateBaseURL(cfg.BaseURL); err != nil {
+				return err
+			}
+		}
+		if IsModel(cfg.Backend) {
 			if err := cfg.Generation.Validate(); err != nil {
 				return fmt.Errorf("player %s: %w", cfg.PlayerID, err)
 			}
@@ -164,7 +178,7 @@ func validateConfigs(cp Checkpoint) error {
 		for _, r := range cp.State.Records {
 			if r.CommandID == g.CommandID && r.PlayerID == g.PlayerID {
 				for _, cfg := range cp.Players {
-					if cfg.PlayerID == g.PlayerID && cfg.Backend == DeepSeek && g.Provider == DeepSeek && g.Model == cfg.Generation.Model {
+					if cfg.PlayerID == g.PlayerID && IsModel(cfg.Backend) && g.Provider == cfg.Backend && g.Model == cfg.Generation.Model {
 						valid = true
 					}
 				}
@@ -186,7 +200,7 @@ func validateConfigs(cp Checkpoint) error {
 		owners[p.PlayerID] = true
 		model := false
 		for _, cfg := range cp.Players {
-			if cfg.PlayerID == p.PlayerID && cfg.Backend == DeepSeek {
+			if cfg.PlayerID == p.PlayerID && IsModel(cfg.Backend) {
 				model = true
 			}
 		}
@@ -272,13 +286,13 @@ func (s *Session) SubmitGeneratedWithPerspective(c game.Command, usage llm.Usage
 }
 func (s *Session) submitGenerated(c game.Command, usage llm.Usage, p *llm.Perspective) error {
 	cfg := s.PlayerConfig(c.PlayerID)
-	if cfg.Backend != DeepSeek {
+	if !IsModel(cfg.Backend) {
 		return fmt.Errorf("generation is only valid for LLM players")
 	}
 	if usage.PromptTokens < 0 || usage.CompletionTokens < 0 || usage.TotalTokens < 0 || usage.DurationMS < 0 || usage.FormatRepairs < 0 || usage.FormatRepairs > 1 {
 		return fmt.Errorf("invalid generation usage")
 	}
-	return s.submit(c, &Generation{CommandID: c.ID, PlayerID: c.PlayerID, Provider: DeepSeek, Model: cfg.Generation.Model, Usage: usage}, p)
+	return s.submit(c, &Generation{CommandID: c.ID, PlayerID: c.PlayerID, Provider: cfg.Backend, Model: cfg.Generation.Model, Usage: usage}, p)
 }
 func (s *Session) submit(c game.Command, generation *Generation, p *llm.Perspective) error {
 	if s.pending != nil {

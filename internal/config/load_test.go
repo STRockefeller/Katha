@@ -72,3 +72,37 @@ func TestPersonalityPool(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalProfileDefaultsAndValidation(t *testing.T) {
+	p, err := config.LoadFile("../../docs/examples/localllm.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Provider != "localllm" || p.BaseURL != "http://127.0.0.1:8080/v1" || p.LLM.Model != "local-model" || p.LLM.TimeoutSeconds != 180 {
+		t.Fatal("wrong local example")
+	}
+	path := filepath.Join(t.TempDir(), "local.yaml")
+	if err = os.WriteFile(path, []byte("schema_version: 2\nprovider: localllm\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err = config.LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.LLM.Model != "local-model" || p.BaseURL == "" {
+		t.Fatal("cloud defaults leaked into local profile")
+	}
+	for _, data := range []string{
+		"schema_version: 2\nprovider: localllm\nbase_url: file:///tmp\n",
+		"schema_version: 2\nprovider: localllm\nbase_url: http://user:secret@localhost/v1\n",
+		"schema_version: 2\nprovider: localllm\napi_key_env: a-secret-key-value\n",
+		"schema_version: 2\nprovider: deepseek\nbase_url: http://localhost/v1\n",
+	} {
+		if err = os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = config.LoadFile(path); err == nil {
+			t.Fatal("bad local connection setting accepted")
+		}
+	}
+}

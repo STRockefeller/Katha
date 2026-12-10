@@ -8,6 +8,7 @@ import (
 	"io"
 	"katha/internal/game"
 	"katha/internal/llm"
+	"katha/internal/llm/localllm"
 	"os"
 )
 
@@ -15,6 +16,8 @@ type Profile struct {
 	SchemaVersion int        `yaml:"schema_version"`
 	Provider      string     `yaml:"provider"`
 	LLM           Generation `yaml:"llm"`
+	BaseURL       string     `yaml:"base_url,omitempty"`
+	APIKeyEnv     string     `yaml:"api_key_env,omitempty"`
 }
 
 // Generation contains only provider/generation settings. Turn limits belong
@@ -42,15 +45,36 @@ func (p Profile) Settings() llm.Config {
 
 func LoadFile(path string) (Profile, error) {
 	d := llm.DefaultConfig()
-	p := Profile{LLM: Generation{d.Model, d.Temperature, d.MaxTokens, d.TimeoutSeconds, d.MaxInputBytes, d.MaxOutputChars}}
+	p := Profile{LLM: Generation{"", d.Temperature, d.MaxTokens, d.TimeoutSeconds, d.MaxInputBytes, d.MaxOutputChars}}
 	if err := decodeFile(path, &p); err != nil {
 		return Profile{}, fmt.Errorf("LLM settings v2 do not contain players; see docs/llm-config.md: %w", err)
 	}
 	if p.SchemaVersion != 2 {
 		return Profile{}, fmt.Errorf("LLM settings require schema_version: 2; choose players and controllers with CLI flags")
 	}
-	if p.Provider != "deepseek" {
-		return Profile{}, fmt.Errorf("provider %q is not implemented; currently supported: deepseek", p.Provider)
+	if p.Provider != "deepseek" && p.Provider != "localllm" {
+		return Profile{}, fmt.Errorf("provider %q is not implemented; currently supported: deepseek, localllm", p.Provider)
+	}
+	if p.Provider == "localllm" {
+		if err := localllm.ValidateKeyEnv(p.APIKeyEnv); err != nil {
+			return Profile{}, err
+		}
+		if p.BaseURL == "" {
+			p.BaseURL = localllm.DefaultBaseURL
+		}
+		if err := localllm.ValidateBaseURL(p.BaseURL); err != nil {
+			return Profile{}, err
+		}
+		if p.LLM.Model == "" {
+			p.LLM.Model = localllm.DefaultModel
+		}
+	} else {
+		if p.BaseURL != "" || p.APIKeyEnv != "" {
+			return Profile{}, fmt.Errorf("base_url/api_key_env 目前只供 localllm 使用")
+		}
+		if p.LLM.Model == "" {
+			p.LLM.Model = d.Model
+		}
 	}
 	if err := p.Settings().Validate(); err != nil {
 		return Profile{}, err
