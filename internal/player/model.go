@@ -133,7 +133,8 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		CoreSubject    string          `json:"core_subject"`
 		OwnPerspective llm.Perspective `json:"own_perspective"`
 		FollowUpTarget *followUpTarget `json:"follow_up_target,omitempty"`
-	}{v.Revision, m.Scenario.Title, m.Scenario.Premise, seated, records, v.PlayerID, v.Role, v.Phase, v.Prompt, v.Allowed, own, persona, m.Scenario.Focus, m.OwnPerspective, target})
+		TurnGuidance   string          `json:"turn_guidance"`
+	}{v.Revision, m.Scenario.Title, m.Scenario.Premise, seated, records, v.PlayerID, v.Role, v.Phase, v.Prompt, v.Allowed, own, persona, m.Scenario.Focus, m.OwnPerspective, target, turnGuidance(v)})
 	if err != nil {
 		return empty, err
 	}
