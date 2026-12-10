@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,8 +24,15 @@ import (
 	"katha/internal/storage"
 )
 
-func wireCommand(c game.Command) string {
+func wireCommand(c game.Command, roster ...string) string {
 	obj := map[string]any{"action": c.Action}
+	var others []llm.Opinion
+	for _, id := range roster {
+		if id != c.PlayerID {
+			others = append(others, llm.Opinion{PlayerID: id, Opinion: "我還在觀察此人的選擇。"})
+		}
+	}
+	obj["private_views"] = map[string]any{"core": fmt.Sprintf("我對船長的看法已更新至 %d。", c.Revision), "players": others}
 	if c.Action == game.CreateCharacter {
 		obj["character"] = map[string]any{"name": c.Character.Name, "answers": c.Character.Answers}
 	} else if c.Action != game.Pass {
@@ -79,6 +87,10 @@ func mockDeepSeek(t *testing.T, failFirst bool) (func() (llm.Client, error), *at
 			return
 		}
 		var input struct {
+			Revision uint64 `json:"revision"`
+			Players  []struct {
+				ID string `json:"id"`
+			} `json:"players"`
 			PlayerID string            `json:"current_player"`
 			Role     game.Role         `json:"current_role"`
 			Phase    game.Phase        `json:"phase"`
@@ -95,14 +107,18 @@ func mockDeepSeek(t *testing.T, failFirst bool) (func() (llm.Client, error), *at
 			w.WriteHeader(500)
 			return
 		}
-		view := game.View{Revision: uint64(len(input.Records)), PlayerID: input.PlayerID, Role: input.Role, Phase: input.Phase, Allowed: input.Allowed}
+		view := game.View{Revision: input.Revision, PlayerID: input.PlayerID, Role: input.Role, Phase: input.Phase, Allowed: input.Allowed}
 		c, err := (player.Fake{}).Act(r.Context(), view)
 		if err != nil {
 			t.Error(err)
 			w.WriteHeader(500)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": wireCommand(c)}, "finish_reason": "stop"}}, "usage": map[string]int{"prompt_tokens": 100 + len(input.Records), "completion_tokens": 20, "total_tokens": 120 + len(input.Records)}})
+		var roster []string
+		for _, p := range input.Players {
+			roster = append(roster, p.ID)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": wireCommand(c, roster...)}, "finish_reason": "stop"}}, "usage": map[string]int{"prompt_tokens": 100 + len(input.Records), "completion_tokens": 20, "total_tokens": 120 + len(input.Records)}})
 	}))
 	t.Cleanup(server.Close)
 	return func() (llm.Client, error) {
@@ -118,7 +134,7 @@ func TestHumanAndTwoLLMsCompleteHTTPGame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ps := []game.Player{{ID: "human", RoleID: "debtor", Human: true}, {ID: "navigator", RoleID: "navigator"}, {ID: "passenger", RoleID: "passenger"}}
+	ps := []game.Player{{ID: "human", RoleID: "debtor", Human: true}, {ID: "llm-1", RoleID: "navigator"}, {ID: "llm-2", RoleID: "passenger"}}
 	e, err := game.New(spec, ps, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +156,7 @@ func TestHumanAndTwoLLMsCompleteHTTPGame(t *testing.T) {
 	}
 	var out bytes.Buffer
 	args := []string{"new", "-scenario", fixtureResource(t), "-config", "../../configs/deepseek.yaml", "-save", save}
-	if err = run(context.Background(), args, strings.NewReader(input.String()), &out, factory); err != nil {
+	if err = runFastInternal(context.Background(), args, strings.NewReader(input.String()), &out, factory); err != nil {
 		t.Fatal(err, out.String())
 	}
 	cp, err := (storage.File{Path: save}).Load()
@@ -158,6 +174,20 @@ func TestHumanAndTwoLLMsCompleteHTTPGame(t *testing.T) {
 			t.Fatal("bad generation metadata")
 		}
 	}
+	if len(cp.Perspectives) != 2 {
+		t.Fatal("missing per-player private views")
+	}
+	for _, p := range cp.Perspectives {
+		latest := -1
+		for i, r := range cp.State.Records {
+			if r.PlayerID == p.PlayerID {
+				latest = i
+			}
+		}
+		if p.ThroughRevision != uint64(latest) || !strings.Contains(p.Core, fmt.Sprint(latest)) {
+			t.Fatal("private views did not update with latest turn")
+		}
+	}
 	data, _ := os.ReadFile(save)
 	if bytes.Contains(data, []byte("mock-api-secret")) || strings.Contains(out.String(), "mock-api-secret") {
 		t.Fatal("credential leaked")
@@ -165,10 +195,10 @@ func TestHumanAndTwoLLMsCompleteHTTPGame(t *testing.T) {
 	// Neither completed resume nor export needs a credential or an API call.
 	noClient := func() (llm.Client, error) { t.Fatal("completed game attempted generation"); return nil, nil }
 	before := calls.Load()
-	if err = run(context.Background(), []string{"resume", "-save", save}, strings.NewReader(""), &out, noClient); err != nil {
+	if err = runFastInternal(context.Background(), []string{"resume", "-save", save}, strings.NewReader(""), &out, noClient); err != nil {
 		t.Fatal(err)
 	}
-	if err = run(context.Background(), []string{"export", "-save", save, "-out", filepath.Join(dir, "copy.md")}, strings.NewReader(""), &out, noClient); err != nil {
+	if err = runFastInternal(context.Background(), []string{"export", "-save", save, "-out", filepath.Join(dir, "copy.md")}, strings.NewReader(""), &out, noClient); err != nil {
 		t.Fatal(err)
 	}
 	if calls.Load() != before {
@@ -194,7 +224,7 @@ func TestLLMFailureRetryAndEndingCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err = run(context.Background(), []string{"new", "-scenario", path, "-backend", "deepseek", "-human-seat", "0", "-save", save}, strings.NewReader("retry\n"), &out, factory); err != nil {
+	if err = runFastInternal(context.Background(), []string{"new", "-scenario", path, "-backend", "deepseek", "-human-seat", "0", "-save", save}, strings.NewReader("retry\n"), &out, factory); err != nil {
 		t.Fatal(err, out.String())
 	}
 	cp, err := (storage.File{Path: save}).Load()
@@ -213,7 +243,7 @@ func TestQuitAfterAPIFailureAndResume(t *testing.T) {
 	factory, calls := mockDeepSeek(t, true)
 	save := filepath.Join(t.TempDir(), "game.json")
 	var out bytes.Buffer
-	if err := run(context.Background(), []string{"new", "-scenario", fixtureResource(t), "-backend", "deepseek", "-human-seat", "0", "-save", save}, strings.NewReader("/quit\n"), &out, factory); err != nil {
+	if err := runFastInternal(context.Background(), []string{"new", "-scenario", fixtureResource(t), "-backend", "deepseek", "-human-seat", "0", "-save", save}, strings.NewReader("/quit\n"), &out, factory); err != nil {
 		t.Fatal(err)
 	}
 	cp, err := (storage.File{Path: save}).Load()
@@ -223,7 +253,7 @@ func TestQuitAfterAPIFailureAndResume(t *testing.T) {
 	if cp.State.Revision != 0 || cp.State.Phase != game.Setup || len(cp.Generations) != 0 {
 		t.Fatal("failed call accepted")
 	}
-	if err = run(context.Background(), []string{"resume", "-save", save}, strings.NewReader(""), &out, factory); err != nil {
+	if err = runFastInternal(context.Background(), []string{"resume", "-save", save}, strings.NewReader(""), &out, factory); err != nil {
 		t.Fatal(err, out.String())
 	}
 	cp, err = (storage.File{Path: save}).Load()
@@ -312,7 +342,7 @@ func TestMalformedGenerationDoesNotAdvanceBeforeRetry(t *testing.T) {
 			t.Fatal("invalid generation advanced state")
 		}
 		c, err := (player.Fake{}).Act(ctx, s.View())
-		return llm.Result{Content: wireCommand(c)}, err
+		return llm.Result{Content: wireCommand(c, "a", "b", "c")}, err
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -323,4 +353,15 @@ func TestMalformedGenerationDoesNotAdvanceBeforeRetry(t *testing.T) {
 	if calls != len(s.Snapshot().Records)+1 || len(s.Checkpoint().Generations) != len(s.Snapshot().Records) {
 		t.Fatal("malformed response accepted or metadata duplicated")
 	}
+}
+
+func runFastInternal(ctx context.Context, args []string, in io.Reader, out io.Writer, factory func() (llm.Client, error)) error {
+	args = append([]string(nil), args...)
+	if len(args) > 0 && (args[0] == "new" || args[0] == "resume") {
+		args = append(args, "-auto-advance")
+	}
+	if len(args) > 0 && args[0] == "new" {
+		args = append(args, "-seed", "1")
+	}
+	return run(ctx, args, in, out, factory)
 }

@@ -11,12 +11,9 @@ llm:
 players:
   - id: human
     backend: manual
-    role_id: debtor
-  - id: navigator
+  - id: llm-1
     backend: deepseek
-    role_id: navigator
     instructions: 你習慣觀察具體細節，對自己的判斷很有信心，卻不輕易承認恐懼。
-  - id: passenger
+  - id: llm-2
     backend: deepseek
-    role_id: passenger
     instructions: 你重視人與人的關係，回答時直接表達感受，並讓自己的動機逐步浮現。

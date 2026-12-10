@@ -66,6 +66,8 @@ type Event struct {
 	Revision                        uint64
 }
 type State struct {
+	RulesVersion    int
+	TurnOrder       []int
 	Revision        uint64
 	Phase           Phase
 	Players         []Player
@@ -101,6 +103,31 @@ func New(s Scenario, players []Player, seed int64) (*Engine, error) {
 	}
 	if len(players) < s.Players.Min || len(players) > s.Players.Max {
 		return nil, invalid("players", "count outside scenario limits")
+	}
+	players = slices.Clone(players)
+	assigned := map[string]bool{}
+	for _, p := range players {
+		if p.RoleID != "" {
+			assigned[p.RoleID] = true
+		}
+	}
+	var available []string
+	for _, role := range s.Roles {
+		if !assigned[role.ID] {
+			available = append(available, role.ID)
+		}
+	}
+	roleRNG := rand.New(rand.NewSource(seed ^ 0x524f4c45))
+	roleRNG.Shuffle(len(available), func(i, j int) { available[i], available[j] = available[j], available[i] })
+	nextRole := 0
+	for i := range players {
+		if players[i].RoleID == "" {
+			if nextRole >= len(available) {
+				return nil, invalid("players", "not enough unassigned roles")
+			}
+			players[i].RoleID = available[nextRole]
+			nextRole++
+		}
 	}
 	ids, roles := map[string]bool{}, map[string]bool{}
 	humans := 0
@@ -147,7 +174,13 @@ func New(s Scenario, players []Player, seed int64) (*Engine, error) {
 		pos := s.Ending.AfterQuestionCards + rng.Intn(len(deck)-s.Ending.AfterQuestionCards+1)
 		deck = slices.Insert(deck, pos, Draw{Ending: true})
 	}
-	return &Engine{scenario: s, state: State{Phase: Setup, Players: slices.Clone(players), Characters: make([]Character, len(players)), Deck: deck, FollowUpCounts: make([]int, len(players))}}, nil
+	order := make([]int, len(players))
+	for i := range order {
+		order[i] = i
+	}
+	orderRNG := rand.New(rand.NewSource(seed ^ 0x5455524e))
+	orderRNG.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
+	return &Engine{scenario: s, state: State{RulesVersion: 1, TurnOrder: order, Answerer: order[0], Actor: order[0], Phase: Setup, Players: slices.Clone(players), Characters: make([]Character, len(players)), Deck: deck, FollowUpCounts: make([]int, len(players))}}, nil
 }
 
 func (e *Engine) Snapshot() State { return cloneState(e.state) }
@@ -175,7 +208,10 @@ func (e *Engine) View() View {
 			}
 		}
 	case FollowUp:
-		v.Allowed = []Action{Ask, Supplement, Pass}
+		v.Allowed = []Action{Ask, Pass}
+		if s.RulesVersion == 0 {
+			v.Allowed = []Action{Ask, Supplement, Pass}
+		}
 	case Reply:
 		v.Allowed = []Action{ReplyToQuestion}
 		v.Prompt = s.Records[len(s.Records)-1].Text
@@ -237,13 +273,15 @@ func (e *Engine) Apply(c Command) ([]Event, error) {
 	switch s.Phase {
 	case Setup:
 		s.Characters[s.Actor] = record.Character
-		s.Actor++
-		if s.Actor == len(s.Players) {
-			s.Actor = 0
+		s.Actor = nextSeat(s, s.Actor)
+		if s.Actor == firstSeat(s) {
 			e.draw(&s, &events)
 		}
 	case Answer:
-		s.Actor = chooseFollowUp(s)
+		s.Actor = nextSeat(s, s.Answerer)
+		if s.RulesVersion == 0 {
+			s.Actor = chooseFollowUp(s)
+		}
 		s.FollowUpCounts[s.Actor]++
 		s.FollowUpCursor = (s.Actor + 1) % len(s.Players)
 		s.Phase = FollowUp
@@ -257,8 +295,8 @@ func (e *Engine) Apply(c Command) ([]Event, error) {
 	case Reply:
 		e.completeTurn(&s, &events)
 	case Finale:
-		s.Actor++
-		if s.Actor == len(s.Players) {
+		s.Actor = nextSeat(s, s.Actor)
+		if s.Actor == firstSeat(s) {
 			s.Phase = Finished
 			s.Actor = -1
 			events = append(events, Event{Kind: "game_finished"})
@@ -281,9 +319,22 @@ func chooseFollowUp(s State) int {
 	}
 	return best
 }
+func firstSeat(s State) int {
+	if s.RulesVersion == 0 {
+		return 0
+	}
+	return s.TurnOrder[0]
+}
+func nextSeat(s State, current int) int {
+	if s.RulesVersion == 0 {
+		return (current + 1) % len(s.Players)
+	}
+	pos := slices.Index(s.TurnOrder, current)
+	return s.TurnOrder[(pos+1)%len(s.TurnOrder)]
+}
 func (e *Engine) completeTurn(s *State, events *[]Event) {
 	s.CompletedTurns++
-	s.Answerer = (s.Answerer + 1) % len(s.Players)
+	s.Answerer = nextSeat(*s, s.Answerer)
 	if e.scenario.Ending.Mode == FixedTurns && s.CompletedTurns == e.scenario.Ending.AfterTurns {
 		e.finale(s, events)
 		return
@@ -306,7 +357,7 @@ func (e *Engine) draw(s *State, events *[]Event) {
 }
 func (e *Engine) finale(s *State, events *[]Event) {
 	s.Phase = Finale
-	s.Actor = 0
+	s.Actor = firstSeat(*s)
 	s.CardID = ""
 	*events = append(*events, Event{Kind: "ending_started", StageID: s.StageID})
 }
@@ -327,6 +378,7 @@ func cloneScenario(s Scenario) Scenario {
 	return s
 }
 func cloneState(s State) State {
+	s.TurnOrder = slices.Clone(s.TurnOrder)
 	s.Players = slices.Clone(s.Players)
 	s.Deck = slices.Clone(s.Deck)
 	s.FollowUpCounts = slices.Clone(s.FollowUpCounts)

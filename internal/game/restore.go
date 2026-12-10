@@ -23,6 +23,31 @@ func Restore(resource Scenario, saved State) (*Engine, error) {
 	if err := validateDeck(resource, saved.Deck); err != nil {
 		return nil, err
 	}
+	if saved.RulesVersion == 0 {
+		if saved.TurnOrder != nil {
+			return nil, fmt.Errorf("legacy save must not contain turn order")
+		}
+		e.state.RulesVersion = 0
+		e.state.TurnOrder = nil
+		e.state.Actor = 0
+		e.state.Answerer = 0
+	} else if saved.RulesVersion == 1 {
+		if len(saved.TurnOrder) != len(saved.Players) {
+			return nil, fmt.Errorf("invalid turn order length")
+		}
+		seen := map[int]bool{}
+		for _, seat := range saved.TurnOrder {
+			if seat < 0 || seat >= len(saved.Players) || seen[seat] {
+				return nil, fmt.Errorf("invalid turn order")
+			}
+			seen[seat] = true
+		}
+		e.state.TurnOrder = append([]int(nil), saved.TurnOrder...)
+		e.state.Actor = saved.TurnOrder[0]
+		e.state.Answerer = saved.TurnOrder[0]
+	} else {
+		return nil, fmt.Errorf("unsupported rules version %d", saved.RulesVersion)
+	}
 	e.state.Deck = append([]Draw(nil), saved.Deck...)
 	for i, record := range saved.Records {
 		_, err := e.Apply(Command{ID: record.CommandID, Revision: uint64(i), PlayerID: record.PlayerID,

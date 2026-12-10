@@ -36,22 +36,24 @@ type Generation struct {
 	Usage     llm.Usage
 }
 type Checkpoint struct {
-	FormatVersion  int            `json:"format_version"`
-	GameID         string         `json:"game_id"`
-	Seed           int64          `json:"seed"`
-	Scenario       game.Scenario  `json:"scenario"`
-	ScenarioSHA256 string         `json:"scenario_sha256"`
-	Players        []PlayerConfig `json:"players"`
-	State          game.State     `json:"state"`
-	Generations    []Generation   `json:"generations,omitempty"`
+	FormatVersion  int               `json:"format_version"`
+	GameID         string            `json:"game_id"`
+	Seed           int64             `json:"seed"`
+	Scenario       game.Scenario     `json:"scenario"`
+	ScenarioSHA256 string            `json:"scenario_sha256"`
+	Players        []PlayerConfig    `json:"players"`
+	State          game.State        `json:"state"`
+	Generations    []Generation      `json:"generations,omitempty"`
+	Perspectives   []llm.Perspective `json:"perspectives,omitempty"`
 }
 type Store interface{ Save(Checkpoint) error }
 type Session struct {
-	checkpoint        Checkpoint
-	engine            *game.Engine
-	store             Store
-	pending           *game.Engine
-	pendingGeneration *Generation
+	checkpoint         Checkpoint
+	engine             *game.Engine
+	store              Store
+	pending            *game.Engine
+	pendingGeneration  *Generation
+	pendingPerspective *llm.Perspective
 }
 
 var ErrPending = errors.New("an operation is waiting to be saved")
@@ -100,6 +102,7 @@ func Restore(cp Checkpoint, store Store) (*Session, error) {
 	cp.State = e.Snapshot()
 	cp.Players = append([]PlayerConfig(nil), cp.Players...)
 	cp.Generations = slices.Clone(cp.Generations)
+	cp.Perspectives = clonePerspectives(cp.Perspectives)
 	return &Session{checkpoint: cp, engine: e, store: store}, nil
 }
 
@@ -171,7 +174,45 @@ func validateConfigs(cp Checkpoint) error {
 			return fmt.Errorf("generation metadata does not match an accepted LLM operation")
 		}
 	}
+	owners := map[string]bool{}
+	var roster []string
+	for _, p := range cp.State.Players {
+		roster = append(roster, p.ID)
+	}
+	for _, p := range cp.Perspectives {
+		if owners[p.PlayerID] || p.ThroughRevision >= cp.State.Revision || p.ThroughRevision >= uint64(len(cp.State.Records)) || cp.State.Records[p.ThroughRevision].PlayerID != p.PlayerID {
+			return fmt.Errorf("invalid private perspective revision/owner")
+		}
+		owners[p.PlayerID] = true
+		model := false
+		for _, cfg := range cp.Players {
+			if cfg.PlayerID == p.PlayerID && cfg.Backend == DeepSeek {
+				model = true
+			}
+		}
+		if !model {
+			return fmt.Errorf("private perspective requires an LLM owner")
+		}
+		if err := p.Validate(roster); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+func clonePerspectives(ps []llm.Perspective) []llm.Perspective {
+	ps = slices.Clone(ps)
+	for i := range ps {
+		ps[i] = ps[i].Clone()
+	}
+	return ps
+}
+func (s *Session) Perspective(id string) llm.Perspective {
+	for _, p := range s.checkpoint.Perspectives {
+		if p.PlayerID == id {
+			return p.Clone()
+		}
+	}
+	return llm.Perspective{}
 }
 
 func (s *Session) View() game.View         { return s.engine.View() }
@@ -203,15 +244,33 @@ func (s *Session) Checkpoint() Checkpoint {
 	cp.State = s.engine.Snapshot()
 	cp.Players = append([]PlayerConfig(nil), cp.Players...)
 	cp.Generations = slices.Clone(cp.Generations)
+	cp.Perspectives = clonePerspectives(cp.Perspectives)
 	return cp
 }
 
 // Submit retains a failed candidate in memory, without advancing the committed
 // engine. RetrySave reuses it and never asks a player to generate again.
 func (s *Session) Submit(c game.Command) error {
-	return s.submit(c, nil)
+	return s.submit(c, nil, nil)
 }
 func (s *Session) SubmitGenerated(c game.Command, usage llm.Usage) error {
+	return s.submitGenerated(c, usage, nil)
+}
+func (s *Session) SubmitGeneratedWithPerspective(c game.Command, usage llm.Usage, p llm.Perspective) error {
+	var roster []string
+	for _, player := range s.engine.Snapshot().Players {
+		roster = append(roster, player.ID)
+	}
+	if p.PlayerID != c.PlayerID || p.ThroughRevision != c.Revision {
+		return fmt.Errorf("private perspective does not match operation")
+	}
+	if err := p.Validate(roster); err != nil {
+		return err
+	}
+	p = p.Clone()
+	return s.submitGenerated(c, usage, &p)
+}
+func (s *Session) submitGenerated(c game.Command, usage llm.Usage, p *llm.Perspective) error {
 	cfg := s.PlayerConfig(c.PlayerID)
 	if cfg.Backend != DeepSeek {
 		return fmt.Errorf("generation is only valid for LLM players")
@@ -219,9 +278,9 @@ func (s *Session) SubmitGenerated(c game.Command, usage llm.Usage) error {
 	if usage.PromptTokens < 0 || usage.CompletionTokens < 0 || usage.TotalTokens < 0 || usage.DurationMS < 0 {
 		return fmt.Errorf("invalid generation usage")
 	}
-	return s.submit(c, &Generation{CommandID: c.ID, PlayerID: c.PlayerID, Provider: DeepSeek, Model: cfg.Generation.Model, Usage: usage})
+	return s.submit(c, &Generation{CommandID: c.ID, PlayerID: c.PlayerID, Provider: DeepSeek, Model: cfg.Generation.Model, Usage: usage}, p)
 }
-func (s *Session) submit(c game.Command, generation *Generation) error {
+func (s *Session) submit(c game.Command, generation *Generation, p *llm.Perspective) error {
 	if s.pending != nil {
 		return ErrPending
 	}
@@ -231,6 +290,7 @@ func (s *Session) submit(c game.Command, generation *Generation) error {
 	}
 	s.pending = candidate
 	s.pendingGeneration = generation
+	s.pendingPerspective = p
 	return s.RetrySave()
 }
 func (s *Session) RetrySave() error {
@@ -242,12 +302,26 @@ func (s *Session) RetrySave() error {
 	if s.pendingGeneration != nil {
 		cp.Generations = append(slices.Clone(cp.Generations), *s.pendingGeneration)
 	}
+	if s.pendingPerspective != nil {
+		cp.Perspectives = clonePerspectives(cp.Perspectives)
+		replaced := false
+		for i := range cp.Perspectives {
+			if cp.Perspectives[i].PlayerID == s.pendingPerspective.PlayerID {
+				cp.Perspectives[i] = s.pendingPerspective.Clone()
+				replaced = true
+			}
+		}
+		if !replaced {
+			cp.Perspectives = append(cp.Perspectives, s.pendingPerspective.Clone())
+		}
+	}
 	if err := s.store.Save(cp); err != nil {
 		return fmt.Errorf("save operation: %w", err)
 	}
 	s.engine = s.pending
 	s.pending = nil
 	s.pendingGeneration = nil
+	s.pendingPerspective = nil
 	s.checkpoint = cp
 	return nil
 }

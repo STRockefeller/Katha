@@ -4,6 +4,7 @@ package player
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"katha/internal/game"
 )
@@ -32,7 +33,11 @@ func (Fake) Act(ctx context.Context, v game.View) (game.Command, error) {
 		c.Action = game.AnswerQuestion
 		c.Text = fmt.Sprintf("[假玩家 %s] 我選擇相信同行者，並記住這次承諾。", v.PlayerID)
 	case game.FollowUp:
-		c.Action = []game.Action{game.Ask, game.Supplement, game.Pass}[v.Revision%3]
+		if slices.Contains(v.Allowed, game.Supplement) {
+			c.Action = []game.Action{game.Ask, game.Supplement, game.Pass}[v.Revision%3]
+		} else {
+			c.Action = game.Ask
+		}
 		if c.Action == game.Ask {
 			c.Text = "[假玩家] 這個選擇會讓你付出什麼？"
 		}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -95,7 +96,7 @@ func TestCLIInterruptAndResumeAtHumanPhases(t *testing.T) {
 			}
 			input.WriteString("/quit\n")
 			var out bytes.Buffer
-			if err = cli.Run(context.Background(), []string{"new", "-scenario", resource, "-save", save}, strings.NewReader(input.String()), &out); err != nil {
+			if err = runFast(context.Background(), []string{"new", "-scenario", resource, "-save", save}, strings.NewReader(input.String()), &out); err != nil {
 				t.Fatal(err, out.String())
 			}
 			file := storage.File{Path: save}
@@ -127,7 +128,7 @@ func TestCLIInterruptAndResumeAtHumanPhases(t *testing.T) {
 				}
 			}
 			out.Reset()
-			if err = cli.Run(context.Background(), []string{"resume", "-save", save}, strings.NewReader(input.String()), &out); err != nil {
+			if err = runFast(context.Background(), []string{"resume", "-save", save}, strings.NewReader(input.String()), &out); err != nil {
 				t.Fatal(err, out.String())
 			}
 			actual, err := file.Load()
@@ -155,25 +156,25 @@ func TestCLIAllFakeAndExport(t *testing.T) {
 	save := filepath.Join(dir, "game.json")
 	var out bytes.Buffer
 	args := []string{"new", "-scenario", fixturePath(t), "-save", save, "-human-seat", "0"}
-	if err := cli.Run(context.Background(), args, strings.NewReader(""), &out); err != nil {
+	if err := runFast(context.Background(), args, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(save)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = cli.Run(context.Background(), args, strings.NewReader(""), &out); err == nil {
+	if err = runFast(context.Background(), args, strings.NewReader(""), &out); err == nil {
 		t.Fatal("new overwrote existing game")
 	}
 	after, _ := os.ReadFile(save)
 	if !bytes.Equal(before, after) {
 		t.Fatal("existing save changed")
 	}
-	if err = cli.Run(context.Background(), []string{"resume", "-save", save}, strings.NewReader(""), &out); err != nil {
+	if err = runFast(context.Background(), []string{"resume", "-save", save}, strings.NewReader(""), &out); err != nil {
 		t.Fatal("completed resume not idempotent", err)
 	}
 	path := filepath.Join(dir, "export.md")
-	if err = cli.Run(context.Background(), []string{"export", "-save", save, "-out", path}, strings.NewReader(""), &out); err != nil {
+	if err = runFast(context.Background(), []string{"export", "-save", save, "-out", path}, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
 	story, _ := os.ReadFile(path)
@@ -185,30 +186,41 @@ func TestCLIAllFakeAndExport(t *testing.T) {
 func TestCLIInputAndArguments(t *testing.T) {
 	var out bytes.Buffer
 	for _, args := range [][]string{{}, {"help"}, {"new", "-h"}, {"resume", "-h"}, {"export", "-h"}} {
-		if err := cli.Run(context.Background(), args, strings.NewReader(""), &out); err != nil {
+		if err := runFast(context.Background(), args, strings.NewReader(""), &out); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, args := range [][]string{{"unknown"}, {"new", "-players", "-1"}, {"new", "extra"}, {"new", "-unknown"}} {
-		if err := cli.Run(context.Background(), args, strings.NewReader(""), &out); err == nil {
+		if err := runFast(context.Background(), args, strings.NewReader(""), &out); err == nil {
 			t.Fatal("bad args accepted", args)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := cli.Run(ctx, []string{"help"}, strings.NewReader(""), &out); err == nil {
+	if err := runFast(ctx, []string{"help"}, strings.NewReader(""), &out); err == nil {
 		t.Fatal("cancellation ignored")
 	}
 	// EOF halfway through character entry does not accept a partial character.
 	save := filepath.Join(t.TempDir(), "partial.json")
-	if err := cli.Run(context.Background(), []string{"new", "-scenario", fixturePath(t), "-save", save}, strings.NewReader("\n姓名\n"), &out); err != nil {
+	if err := runFast(context.Background(), []string{"new", "-scenario", fixturePath(t), "-save", save}, strings.NewReader("\n姓名\n"), &out); err != nil {
 		t.Fatal(err)
 	}
 	cp, err := (storage.File{Path: save}).Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cp.State.Revision != 0 {
+	if cp.State.Characters[0].Name != "" {
 		t.Fatal("partial character saved as accepted")
 	}
+}
+
+func runFast(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	args = append([]string(nil), args...)
+	if len(args) > 0 && (args[0] == "new" || args[0] == "resume") {
+		args = append(args, "-auto-advance")
+	}
+	if len(args) > 0 && args[0] == "new" {
+		args = append(args, "-seed", "1")
+	}
+	return cli.Run(ctx, args, in, out)
 }

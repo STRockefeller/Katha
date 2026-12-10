@@ -31,6 +31,13 @@ func engine(t *testing.T) *game.Engine {
 }
 func content(c game.Command) string {
 	v := map[string]any{"action": c.Action}
+	var others []llm.Opinion
+	for _, id := range []string{"a", "b", "c"} {
+		if id != c.PlayerID {
+			others = append(others, llm.Opinion{PlayerID: id, Opinion: "尚待認識"})
+		}
+	}
+	v["private_views"] = map[string]any{"core": "我對船長仍抱有疑慮。", "players": others}
 	if c.Action == game.CreateCharacter {
 		v["character"] = map[string]any{"name": c.Character.Name, "answers": c.Character.Answers}
 	} else if c.Action != game.Pass {
@@ -61,7 +68,13 @@ func TestModelFullGameAndPublicContext(t *testing.T) {
 			if err := json.Unmarshal([]byte(r.Messages[1].Content), &input); err != nil {
 				t.Fatal(err)
 			}
-			if len(input.Records) != len(e.Snapshot().Records) || len(input.Players) != 3 {
+			publicCount := 0
+			for _, r := range e.Snapshot().Records {
+				if r.Action != game.CreateCharacter {
+					publicCount++
+				}
+			}
+			if len(input.Records) != publicCount || len(input.Players) != 3 {
 				t.Fatal("history was omitted or truncated")
 			}
 			c, err := (player.Fake{}).Act(ctx, v)
@@ -111,7 +124,20 @@ func TestInvalidModelOperations(t *testing.T) {
 					}
 				}
 			}
-			m := player.Model{Config: llm.DefaultConfig(), Scenario: e.Scenario(), State: e.Snapshot(), Client: generator(func(context.Context, llm.Request) (llm.Result, error) { return llm.Result{Content: tc.body}, nil })}
+			body := tc.body
+			var payload map[string]any
+			if json.Unmarshal([]byte(body), &payload) == nil && payload != nil {
+				var opinions []llm.Opinion
+				for _, p := range e.Snapshot().Players {
+					if p.ID != e.View().PlayerID {
+						opinions = append(opinions, llm.Opinion{PlayerID: p.ID, Opinion: "尚待觀察"})
+					}
+				}
+				payload["private_views"] = map[string]any{"core": "尚待觀察", "players": opinions}
+				data, _ := json.Marshal(payload)
+				body = string(data)
+			}
+			m := player.Model{Config: llm.DefaultConfig(), Scenario: e.Scenario(), State: e.Snapshot(), Client: generator(func(context.Context, llm.Request) (llm.Result, error) { return llm.Result{Content: body}, nil })}
 			if _, err := m.Act(context.Background(), e.View()); err == nil {
 				t.Fatal("invalid operation accepted")
 			}

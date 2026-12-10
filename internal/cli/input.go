@@ -18,8 +18,25 @@ type line struct {
 	err  error
 }
 type terminal struct {
-	lines <-chan line
-	out   io.Writer
+	lines  <-chan line
+	out    io.Writer
+	pauses bool
+}
+
+func (t *terminal) pause(ctx context.Context) error {
+	if !t.pauses {
+		return nil
+	}
+	for {
+		line, err := t.read(ctx, "按 Enter 繼續（/quit 離開） > ")
+		if err != nil {
+			return err
+		}
+		if line == "" {
+			return nil
+		}
+		fmt.Fprintln(t.out, "請按 Enter，或輸入 /quit 離開。")
+	}
 }
 
 // One input pump per run lets Ctrl+C cancel a blocked prompt. The process owns

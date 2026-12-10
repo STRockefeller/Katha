@@ -3,6 +3,8 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
@@ -39,6 +41,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(out)
 	save := flags.String("save", "saves/game.json", "JSON 存檔路徑；new 不覆寫現有遊戲")
+	autoAdvance := flags.Bool("auto-advance", false, "自動繼續段落，供批次或快速測試使用")
 	var resource *string
 	var count, human *int
 	var seed *int64
@@ -47,7 +50,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 		resource = flags.String("scenario", "scenarios/last_voyage.yaml", "YAML 劇本路徑")
 		count = flags.Int("players", 0, "玩家數，0 使用劇本下限")
 		human = flags.Int("human-seat", 1, "真人座位，從 1 起算；0 為全假玩家")
-		seed = flags.Int64("seed", 1, "牌序種子")
+		seed = flags.Int64("seed", 0, "隨機種子；省略時每局隨機，指定值可重現")
 		configPath = flags.String("config", "", "玩家與 LLM 執行設定 YAML")
 		backend = flags.String("backend", session.Fake, "自動玩家：fake 或 deepseek")
 		model = flags.String("model", llm.DefaultConfig().Model, "DeepSeek 模型名稱")
@@ -72,6 +75,19 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 	var client llm.Client
 	var err error
 	if command == "new" {
+		explicitSeed := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "seed" {
+				explicitSeed = true
+			}
+		})
+		if !explicitSeed {
+			var data [8]byte
+			if _, err = rand.Read(data[:]); err != nil {
+				return err
+			}
+			*seed = int64(binary.LittleEndian.Uint64(data[:]))
+		}
 		if _, err = os.Lstat(*save); err == nil {
 			return fmt.Errorf("存檔已存在；請使用 resume 或指定另一個 -save 路徑")
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -129,9 +145,6 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 					cfg.Generation.Model = *model
 				}
 			}
-			if cfg.RoleID == "" {
-				cfg.RoleID = spec.Roles[i].ID
-			}
 			seats = append(seats, game.Player{ID: cfg.PlayerID, RoleID: cfg.RoleID, Human: cfg.Backend == session.Manual})
 			if *configPath != "" {
 				configs[i] = cfg
@@ -185,6 +198,16 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 		fmt.Fprintln(out, "\n已保存的故事：\n"+session.Story(s.Checkpoint()))
 	}
 	t := newTerminal(ctx, in, out)
+	t.pauses = !*autoAdvance
+	if command == "resume" {
+		showOwnCharacter(s, out)
+	}
+	if err = t.pause(ctx); err != nil {
+		if errors.Is(err, errQuit) || errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
+			return nil
+		}
+		return err
+	}
 	if err = playWithClient(ctx, s, t, *save, client); err != nil {
 		return err
 	}
@@ -224,6 +247,12 @@ func playWithClient(ctx context.Context, s *session.Session, t *terminal, path s
 				continue
 			}
 			showAccepted(s, t.out)
+			if err = t.pause(ctx); err != nil {
+				if errors.Is(err, errQuit) || errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
+					return nil
+				}
+				return err
+			}
 			continue
 		}
 		if ctx.Err() != nil {
@@ -231,18 +260,29 @@ func playWithClient(ctx context.Context, s *session.Session, t *terminal, path s
 			return nil
 		}
 		v := s.View()
-		fmt.Fprintf(t.out, "\n[%s] %s｜%s\n", phaseLabel(v.Phase), v.PlayerID, v.Role.Title)
+		name := v.PlayerID
+		state := s.Snapshot()
+		for i, p := range state.Players {
+			if p.ID == v.PlayerID && state.Characters[i].Name != "" {
+				name = state.Characters[i].Name + "（" + v.PlayerID + "）"
+			}
+		}
+		fmt.Fprintf(t.out, "\n[%s] %s\n", phaseLabel(v.Phase), name)
+		if s.Backend(v.PlayerID) == session.Manual && v.Phase == game.Setup {
+			fmt.Fprintf(t.out, "你的角色：%s\n%s\n", v.Role.Title, v.Role.Background)
+		}
 		if v.Prompt != "" {
 			fmt.Fprintln(t.out, v.Prompt)
 		}
 		var adapter player.Player = player.Fake{}
 		backend := s.Backend(v.PlayerID)
 		var usage llm.Usage
+		var perspective llm.Perspective
 		if backend == session.Manual {
 			adapter = t
 		} else if backend == session.DeepSeek {
 			cfg := s.PlayerConfig(v.PlayerID)
-			adapter = player.Model{Client: client, Config: cfg.Generation, Instructions: cfg.Instructions, Scenario: s.Scenario(), State: s.Snapshot(), Observe: func(u llm.Usage) {
+			adapter = player.Model{Client: client, Config: cfg.Generation, Instructions: cfg.Instructions, Scenario: s.Scenario(), State: s.Snapshot(), OwnPerspective: s.Perspective(v.PlayerID), UpdatePerspective: func(p llm.Perspective) { perspective = p }, Observe: func(u llm.Usage) {
 				usage = u
 				fmt.Fprintf(t.out, "LLM 用量：輸入 %d／輸出 %d tokens，耗時 %d ms\n", u.PromptTokens, u.CompletionTokens, u.DurationMS)
 			}}
@@ -275,7 +315,7 @@ func playWithClient(ctx context.Context, s *session.Session, t *terminal, path s
 		}
 		c.ID = s.CommandID()
 		if backend == session.DeepSeek {
-			err = s.SubmitGenerated(c, usage)
+			err = s.SubmitGeneratedWithPerspective(c, usage, perspective)
 		} else {
 			err = s.Submit(c)
 		}
@@ -287,6 +327,12 @@ func playWithClient(ctx context.Context, s *session.Session, t *terminal, path s
 			return err
 		}
 		showAccepted(s, t.out)
+		if err = t.pause(ctx); err != nil {
+			if errors.Is(err, errQuit) || errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
+				return nil
+			}
+			return err
+		}
 	}
 	return nil
 }
@@ -299,10 +345,25 @@ func showAccepted(s *session.Session, out io.Writer) {
 	fmt.Fprintf(out, "已存檔 #%d｜%s｜%s\n", state.Revision, r.PlayerID, r.Action)
 	if r.Action == game.CreateCharacter {
 		fmt.Fprintln(out, r.Character.Name)
-		for _, a := range r.Character.Answers {
-			fmt.Fprintln(out, a)
-		}
 	} else if r.Text != "" {
 		fmt.Fprintln(out, r.Text)
+	}
+}
+func showOwnCharacter(s *session.Session, out io.Writer) {
+	state := s.Snapshot()
+	resource := s.Scenario()
+	for i, p := range state.Players {
+		if !p.Human || state.Characters[i].Name == "" {
+			continue
+		}
+		for _, role := range resource.Roles {
+			if role.ID != p.RoleID {
+				continue
+			}
+			fmt.Fprintf(out, "\n你的私有角色資料：%s\n%s\n", role.Title, role.Background)
+			for j, answer := range state.Characters[i].Answers {
+				fmt.Fprintf(out, "%s\n%s\n", role.Prompts[j], answer)
+			}
+		}
 	}
 }

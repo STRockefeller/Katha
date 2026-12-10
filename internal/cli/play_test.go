@@ -58,7 +58,7 @@ func TestPlayRetriesSameCandidate(t *testing.T) {
 	if store.calls != len(s.Snapshot().Records)+3 {
 		t.Fatal("unexpected save count")
 	}
-	if strings.Count(out.String(), "[建立角色] a｜") != 1 {
+	if strings.Count(out.String(), "[建立角色] a\n") != 1 {
 		t.Fatal("player regenerated after save failure")
 	}
 	if strings.Count(out.String(), "已存檔 #1｜") != 1 {

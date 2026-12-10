@@ -12,6 +12,7 @@ type Scenario struct {
 	Version       string       `yaml:"version"`
 	Title         string       `yaml:"title"`
 	Premise       string       `yaml:"premise"`
+	Focus         string       `yaml:"focus,omitempty" json:",omitempty"`
 	Players       PlayerLimits `yaml:"players"`
 	Roles         []Role       `yaml:"roles"`
 	Cards         []Card       `yaml:"cards"`
@@ -23,9 +24,10 @@ type PlayerLimits struct {
 	Max int `yaml:"max"`
 }
 type Role struct {
-	ID      string   `yaml:"id"`
-	Title   string   `yaml:"title"`
-	Prompts []string `yaml:"prompts"`
+	ID         string   `yaml:"id"`
+	Title      string   `yaml:"title"`
+	Prompts    []string `yaml:"prompts"`
+	Background string   `yaml:"background,omitempty" json:",omitempty"`
 }
 type Card struct {
 	ID   string   `yaml:"id"`

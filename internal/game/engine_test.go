@@ -42,7 +42,7 @@ func fakePlayer(v game.View) game.Command {
 		}
 	}
 	if v.Phase == game.FollowUp {
-		c.Action = []game.Action{game.Ask, game.Supplement, game.Pass}[v.Revision%3]
+		c.Action = v.Allowed[v.Revision%uint64(len(v.Allowed))]
 		if c.Action == game.Pass {
 			c.Text = ""
 		}
@@ -175,7 +175,7 @@ func TestSeedAndOrderedDeck(t *testing.T) {
 }
 
 func TestFollowUpBranches(t *testing.T) {
-	for _, action := range []game.Action{game.Ask, game.Supplement, game.Pass} {
+	for _, action := range []game.Action{game.Ask, game.Pass} {
 		t.Run(string(action), func(t *testing.T) {
 			e := newEngine(t, fixture(t), 1)
 			setup(t, e)
@@ -286,17 +286,18 @@ func TestOwnership(t *testing.T) {
 	if e.View().Role.Prompts[0] == "mutated" || e.View().PlayerID == "mutated" {
 		t.Fatal("input/view alias")
 	}
+	actor := e.Snapshot().Actor
 	c := fakePlayer(e.View())
 	if _, err = e.Apply(c); err != nil {
 		t.Fatal(err)
 	}
 	c.Character.Answers[0] = "mutated"
 	snapshot := e.Snapshot()
-	snapshot.Characters[0].Answers[0] = "mutated"
+	snapshot.Characters[actor].Answers[0] = "mutated"
 	snapshot.Records[0].Character.Answers[0] = "mutated"
 	snapshot.Deck[0].CardID = "mutated"
 	snapshot.Players[0].ID = "mutated"
-	if e.Snapshot().Characters[0].Answers[0] == "mutated" || e.Snapshot().Records[0].Character.Answers[0] == "mutated" || e.Snapshot().Deck[0].CardID == "mutated" {
+	if e.Snapshot().Characters[actor].Answers[0] == "mutated" || e.Snapshot().Records[0].Character.Answers[0] == "mutated" || e.Snapshot().Deck[0].CardID == "mutated" {
 		t.Fatal("snapshot/command alias")
 	}
 }
