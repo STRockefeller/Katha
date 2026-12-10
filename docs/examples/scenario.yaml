@@ -1,6 +1,6 @@
 schema_version: 1
 id: last_voyage
-version: "1.1"
+version: "1.2"
 title: 最後的航程
 premise: 船長帶著你們駛向一座即將沉沒的島。你們各自帶著理由，卻共用最後一艘能返航的船。
 focus: 船長
@@ -9,20 +9,20 @@ players:
   max: 3
 roles:
   - id: debtor
-    title: 曾受船長恩惠的人
-    background: 你習慣用承擔責任來衡量信任，也在意自己的付出是否被看見。具體往事由你回答塑造。
+    title: 艙務員
+    public_facts: 艙務員，穿著袖口磨白的深藍工作服，腰間掛著工具。負責整理甲板與搬運物資。
     prompts:
       - 船長曾替你做過什麼？
       - 你現在怎麼看待船長？你仍願意同行的原因是什麼？
   - id: navigator
-    title: 唯一認得航路的人
-    background: 你依賴觀察與判斷求生，不輕易承認恐懼。你對這條航路的熟悉不等於知道同行者的過去。
+    title: 領航員
+    public_facts: 領航員，穿著防水短外套，隨身攜帶航圖筒。負責辨認航路與協助掌舵。
     prompts:
       - 上一次來到這裡，你失去了誰？
       - 你對船長有什麼期待或疑慮？
   - id: passenger
-    title: 不在名單上的乘客
-    background: 你重視關係與承諾，登船另有自己的理由，但尚不知道其他人的隱私。
+    title: 臨時乘客
+    public_facts: 臨時乘客，穿著灰色長外套，提著一只舊皮箱，沒有分配固定船務。
     prompts:
       - 你帶上船的東西為何不能被發現？
       - 你如何看待船長？這趟航程對你有什麼意義？

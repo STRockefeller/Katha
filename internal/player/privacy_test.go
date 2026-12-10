@@ -22,6 +22,10 @@ func TestPrivateSetupIsolationAndFollowUpTarget(t *testing.T) {
 	s.Roles[2].Title = "PRIVATE_C_ROLE"
 	s.Roles[0].Background = "PRIVATE_A_BACKGROUND"
 	s.Roles[2].Background = "PRIVATE_C_BACKGROUND"
+	s.Roles[0].PublicFacts = "PUBLIC_A_APPEARANCE_JOB"
+	s.Roles[2].PublicFacts = "PUBLIC_C_APPEARANCE_JOB"
+	s.Roles[0].Prompts[0] = "PRIVATE_A_PROMPT"
+	s.Roles[2].Prompts[0] = "PRIVATE_C_PROMPT"
 	ps := []game.Player{{ID: "a", RoleID: "debtor"}, {ID: "b", RoleID: "navigator"}, {ID: "c", RoleID: "passenger"}}
 	for i := range ps {
 		ps[i].Persona = game.Persona{ID: ps[i].ID, Title: "PRIVATE_" + ps[i].ID + "_STYLE", Description: "PRIVATE_" + ps[i].ID + "_TRAITS"}
@@ -68,12 +72,12 @@ func TestPrivateSetupIsolationAndFollowUpTarget(t *testing.T) {
 		},
 		Client: generator(func(ctx context.Context, r llm.Request) (llm.Result, error) {
 			input := r.Messages[1].Content
-			for _, secret := range []string{"PRIVATE_a_ANSWER", "PRIVATE_c_ANSWER", "PRIVATE_A_ROLE", "PRIVATE_C_ROLE", "PRIVATE_A_BACKGROUND", "PRIVATE_C_BACKGROUND", "PRIVATE_a_TRAITS", "PRIVATE_c_TRAITS"} {
+			for _, secret := range []string{"PRIVATE_a_ANSWER", "PRIVATE_c_ANSWER", "PRIVATE_A_ROLE", "PRIVATE_C_ROLE", "PRIVATE_A_BACKGROUND", "PRIVATE_C_BACKGROUND", "PRIVATE_a_TRAITS", "PRIVATE_c_TRAITS", "PRIVATE_A_PROMPT", "PRIVATE_C_PROMPT"} {
 				if strings.Contains(input, secret) {
 					t.Fatalf("leaked %s", secret)
 				}
 			}
-			for _, visible := range []string{"PRIVATE_b_ANSWER", "Name-a", "Name-b", "Name-c", "ONLY_B_CORE_VIEW", "ONLY_B_VIEW_A", public, "PRIVATE_b_TRAITS"} {
+			for _, visible := range []string{"PUBLIC_A_APPEARANCE_JOB", "PUBLIC_C_APPEARANCE_JOB", "PRIVATE_b_ANSWER", "Name-a", "Name-b", "Name-c", "ONLY_B_CORE_VIEW", "ONLY_B_VIEW_A", public, "PRIVATE_b_TRAITS"} {
 				if !strings.Contains(input, visible) {
 					t.Fatalf("missing %s", visible)
 				}

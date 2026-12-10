@@ -20,6 +20,16 @@ func Story(cp Checkpoint) string {
 	for _, r := range cp.State.Records {
 		if r.Action == game.CreateCharacter {
 			fmt.Fprintf(&out, "## 角色：%s（%s）\n\n", r.Character.Name, r.PlayerID)
+			for _, p := range cp.State.Players {
+				if p.ID != r.PlayerID {
+					continue
+				}
+				for _, role := range cp.Scenario.Roles {
+					if role.ID == p.RoleID && role.PublicFacts != "" {
+						fmt.Fprintf(&out, "%s\n\n", role.PublicFacts)
+					}
+				}
+			}
 			continue
 		}
 		label := map[game.Action]string{game.AnswerQuestion: "回答", game.Ask: "追問", game.Supplement: "補充", game.Pass: "略過", game.ReplyToQuestion: "回應追問", game.Conclude: "結局"}[r.Action]

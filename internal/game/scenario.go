@@ -24,10 +24,12 @@ type PlayerLimits struct {
 	Max int `yaml:"max"`
 }
 type Role struct {
-	ID         string   `yaml:"id"`
-	Title      string   `yaml:"title"`
-	Prompts    []string `yaml:"prompts"`
-	Background string   `yaml:"background,omitempty" json:",omitempty"`
+	// PublicFacts contains observable facts shared with all players. Background remains private for legacy saves.
+	PublicFacts string   `yaml:"public_facts,omitempty" json:",omitempty"`
+	ID          string   `yaml:"id"`
+	Title       string   `yaml:"title"`
+	Prompts     []string `yaml:"prompts"`
+	Background  string   `yaml:"background,omitempty" json:",omitempty"`
 }
 type Card struct {
 	ID   string   `yaml:"id"`

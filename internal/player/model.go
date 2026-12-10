@@ -23,8 +23,9 @@ type Model struct {
 	OnFormatRepair      func(string)
 }
 type publicPlayer struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	Facts string `json:"public_facts,omitempty"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
 }
 type publicRecord struct {
 	PlayerID string      `json:"player_id"`
@@ -65,7 +66,14 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 	var roster []string
 	for i, p := range m.State.Players {
 		roster = append(roster, p.ID)
-		seated = append(seated, publicPlayer{ID: p.ID, Name: m.State.Characters[i].Name})
+		public := publicPlayer{ID: p.ID, Name: m.State.Characters[i].Name}
+		for _, role := range m.Scenario.Roles {
+			if role.ID == p.RoleID {
+				public.Facts = role.PublicFacts
+				break
+			}
+		}
+		seated = append(seated, public)
 		if p.ID == v.PlayerID {
 			own = m.State.Characters[i]
 			persona = p.Persona

@@ -41,15 +41,17 @@ go run ./cmd/katha new -scenario scenarios/my-story.yaml -players 3 -backend fak
 roles:
   - id: debtor
     title: 曾受船長恩惠的人
-    background: 你以承擔責任來衡量信任，也在意自己的付出是否被看見。
+    public_facts: 艙務員，穿著深藍工作服，負責整理甲板與搬運物資。
     prompts:
       - 船長曾替你做過什麼？
       - 你現在怎麼看待船長？你仍願意同行的原因是什麼？
 ```
 
-id 必須非空且唯一；title 非空；background 可省略，但適合提供角色的基本立場；prompts 至少一題，每題非空。別替其他角色決定無法改變的經歷。玩家會自行回答姓名及所有引導問題，才算完成一次角色建立。
+id 必須非空且唯一；title 非空；public_facts 可省略，描述所有玩家可見的外表、工作崗位、裝備等客觀事實；內在性格、價值觀、恐懼與情感傾向放在獨立 persona.description；prompts 至少一題，每題非空。別替其他角色決定無法改變的經歷。玩家會自行回答姓名及所有引導問題，才算完成一次角色建立。
 
-角色位置與未指定的角色分配會在開局時隨機決定，發言順序另作隨機。角色 title、background、prompts、初始答案與性格都預設只給本人。其他人先只知道姓名，不知道問過哪些初始問題。
+角色位置與未指定的角色分配會在開局時隨機決定，發言順序另作隨機。public_facts 和姓名對所有人公開，LLM 的 players 名單、CLI 建角結果及公開故事匯出都會包含這些事實。title 是分配角色時的標籤；若職位需要共同可見，請明寫在 public_facts。prompts、初始答案與 persona 仍只給本人，其他人不知道問過哪些初始問題。
+
+舊欄位 background 僅供相容舊劇本與存檔，仍維持私有，不要用它撰寫新的公開資料。遷移時逐項檢查：客觀外在內容移到 public_facts，內在描寫移到 persona.description；勿直接將含秘密的 background 整段複製成公開資訊。舊存檔保留原劇本快照，修改 YAML 只影響新局。
 
 premise 是公開資料，不要把「只有某角色知道的真相」寫進 premise。若角色後來選擇在一般回答中揭露自己的過去，這段公開發言就會成為其他人可用的資訊。
 

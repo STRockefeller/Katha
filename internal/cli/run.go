@@ -314,7 +314,7 @@ func playWithClients(ctx context.Context, s *session.Session, t *terminal, path 
 		}
 		fmt.Fprintf(t.out, "\n[%s] %s\n", phaseLabel(v.Phase), name)
 		if s.Backend(v.PlayerID) == session.Manual && v.Phase == game.Setup {
-			fmt.Fprintf(t.out, "你的角色：%s\n%s\n", v.Role.Title, v.Role.Background)
+			fmt.Fprintf(t.out, "你的角色：%s\n%s\n", v.Role.Title, v.Role.Background+"\n"+v.Role.PublicFacts)
 			if p := state.Players[state.Actor].Persona; p.ID != "" {
 				fmt.Fprintf(t.out, "你的基礎性格：%s\n%s\n", p.Title, p.Description)
 			}
@@ -398,6 +398,16 @@ func showAccepted(s *session.Session, out io.Writer) {
 	fmt.Fprintf(out, "已存檔 #%d｜%s｜%s\n", state.Revision, r.PlayerID, r.Action)
 	if r.Action == game.CreateCharacter {
 		fmt.Fprintln(out, r.Character.Name)
+		for _, p := range state.Players {
+			if p.ID != r.PlayerID {
+				continue
+			}
+			for _, role := range s.Scenario().Roles {
+				if role.ID == p.RoleID && role.PublicFacts != "" {
+					fmt.Fprintln(out, role.PublicFacts)
+				}
+			}
+		}
 	} else if r.Text != "" {
 		fmt.Fprintln(out, r.Text)
 	}
