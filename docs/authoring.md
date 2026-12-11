@@ -23,6 +23,8 @@
 
 `new` 的預設劇本路徑改為 `userdata/scenarios/last_voyage.yaml`；LLM 設定與性格池仍須明確用 `-config`、`-personas` 指定。舊存檔內嵌的設定、劇本及性格快照不受影響，`resume` 不需要原始 YAML。舊根目錄的忽略規則保留，避免尚未搬移的私有資料意外進入版控。
 
+想先請 LLM 協助編劇，可使用[完整的劇本生成 preset](scenario-generation.md)。它涵蓋格式與設計方法，生成結果仍需依下方流程驗證與試玩。
+
 ## 建立一套自己的遊戲
 
 1. 複製 [LLM 範例](examples/llm.yaml) 到 `userdata/configs/my-llm.yaml`。只調整供應商、模型、溫度、token、時間或長度限制。

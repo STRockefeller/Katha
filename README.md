@@ -77,6 +77,7 @@ go run ./cmd/katha export -save saves/game.json -out stories/game.md
 - [llama-server 本機接口、部署與測試](docs/local-llm.md)
 - [獨立性格池：格式、抽選、真人使用方式](docs/personas.md)
 - [劇本 v1：完整欄位、卡牌、階段與兩種結局](docs/scenario-format.md)
+- [LLM 劇本生成 preset：使用方法與需求範例](docs/scenario-generation.md)
 
 舊存檔可恢復，保留原本的角色與回合規則。舊版「LLM 設定內含 players」的檔案則需按遷移指南拆開；不會默默套用舊的控制方式。
 
