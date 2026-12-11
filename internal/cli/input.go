@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"katha/internal/game"
+	"katha/internal/player"
 )
 
 var errQuit = errors.New("quit requested")
@@ -23,6 +24,9 @@ type terminal struct {
 	out          io.Writer
 	pauses       bool
 	formatRepair bool
+	trace        func(player.TraceEvent)
+	debugPath    string
+	record       func(string, any)
 }
 
 func (t *terminal) pause(ctx context.Context) error {

@@ -11,6 +11,7 @@
 | `userdata/scenarios/*.yaml` | 個人劇本 | 否 |
 | `saves/` | 完整內部存檔，含私有角色資料 | 否 |
 | `stories/` | 公開故事匯出 | 否 |
+| `logs/` | 私有 debug JSONL：提示、原始回答、驗證過程 | 否 |
 | `docs/examples/` | 專案提供的公開範例與測試資料 | 是 |
 
 忽略規則只涵蓋上述根目錄。在其他位置存個人檔案時，需自行確認該位置的版控規則。`docs/examples/` 是發佈範例，個人內容請先複製到本機目錄再修改。移除追蹤不會抹除過去的 Git 提交。
@@ -65,6 +66,8 @@ go run ./cmd/katha validate -scenario userdata/scenarios/my-story.yaml
 | `-export` | `<save>.story.md` | 完成時匯出公開故事 |
 | `-auto-advance` | false | true 時省略段落等待，仍會等待真人輸入與錯誤重試選擇 |
 | `-format-repair` | true | 可補正的輸出格式錯誤最多額外呼叫一次，保留合法故事；false 可關閉，resume 同樣適用 |
+| `-debug` | false | new／resume 自動建立 logs/katha-時間-亂數.jsonl，不改變模型參數或增加呼叫 |
+| `-debug-log` | 不指定 | 指定新的 JSONL 檔案並啟用 debug；既有檔案拒絕覆寫 |
 
 優先順序是程式預設 → LLM profile → 明確提供的命令列覆寫。人數與控制方式只有命令列選擇，不再從 LLM profile 推導。真人座位是控制方式的編號，不是第一位發言者。
 
@@ -243,3 +246,47 @@ go run ./cmd/katha resume -save .tmp/identity-20261211/game-606.json
 最後補強了相同單一指引在 system 與當前任務資料中的一致性，以及封存結局的程式測試。這些測試確認資料與流程，不宣稱語意改善。 另外用假玩家 seed 707 跑完六個一般回合，該種子產生四次追問機會，前兩個結局只顯示封存、最後一次共同揭露；這是無 API 的流程驗證，不是故事品質測試。抽選計畫可重算驗證、讀檔不重抽，尚未揭露的結局及其歸屬註記不進入公開上下文；磁碟寫入失敗時也不提前揭露。
 
 實驗請求、原始回應、結果與 probe 原始碼在忽略版控的 `.tmp/narrative-20261211/`，含本人私有資料，勿當公開故事分享。若想先降低輸出契約負擔，可在自己的劇本明設 private_views: false；若要測基調，再單獨加入 tones，避免一次改多項而看不出原因。
+
+## 私有診斷日誌
+
+遇到 empty_text 等錯誤，單靠 token 用量與錯誤名稱無法知道模型真正回了什麼。可從原存檔恢復並啟用診斷，不需要重開遊戲：
+
+```powershell
+go run ./cmd/katha resume -save saves/local-direct.json -debug
+```
+
+-debug 會自動建立唯一的新檔名並在畫面顯示路徑。若要指定位置：
+
+```powershell
+go run ./cmd/katha resume -save saves/local-direct.json -debug-log logs/local-direct-01.jsonl
+```
+
+new 同樣支援這兩個參數；指定 -debug-log 即啟用，不必另外加 -debug。自訂檔名必須尚未存在，不會附加或覆寫舊檔，也不可與存檔、匯出或輸入 YAML 使用同一路徑。resume 不會繼承上一次的 debug 開關，每次執行請重新指定。未開啟時不建立日誌。
+
+每行是一個獨立 JSON 事件，含 UTC 時間、event、data。model 事件包含 invocation（本次 Act 編號）、revision、player_id、phase、attempt，能分辨同回合手動 retry 與自動格式補正：
+
+- request：實際送出的 system／user 提示及有效生成參數。
+- http：供應商送出的 JSON body 與回應 body、HTTP status；可查看 finish_reason，或 provider 在解析前已拒絕的內容。單個 HTTP body 最多記錄 2 MiB，超過會標示 truncated。
+- response：提供給遊戲解析器的原始 Content、tokens、耗時及供應商錯誤。
+- validation：解析出的 action／text 候選、是否通過及錯誤 code，例如 empty_text。
+- operation_result：模型操作最後是否通過；這還不是存檔成功，需看後續 submit／committed。寫入失敗會有 save_failed，直接提交遭拒則有 submit_rejected。
+
+同一 invocation 的 attempt=2、purpose=format_repair 是原有的一次格式補正，不是 debug 額外呼叫。歸屬註記過濾另有 memory_warning。原始 body 用字串保存，即使回應不是合法 JSON 仍可記錄；查閱時需先解析外層 JSONL。
+
+例如只查看模型原始文字與驗證錯誤：
+
+```powershell
+Get-Content logs/local-direct-01.jsonl | ForEach-Object {
+  $traceEntry = $_ | ConvertFrom-Json
+  if ($traceEntry.event -eq 'model' -and $traceEntry.data.kind -eq 'response') {
+    $traceEntry.data.response.Content
+  }
+  if ($traceEntry.event -eq 'model' -and $traceEntry.data.kind -eq 'validation' -and $traceEntry.data.status -eq 'failed') {
+    $traceEntry.data | ConvertTo-Json -Depth 12
+  }
+}
+```
+
+日誌是私有除錯資料：包含每個被呼叫角色的初始問答、目標、看法與未揭露結局，不可當公開故事或其他玩家上下文。程式不擷取認證 headers 或端點 URL，並遮罩本局使用的已知 API 金鑰；使用者寫在故事或提示中的其他敏感內容仍會被記錄。預設 logs/ 不受版控，自訂到其他位置時需自行確認忽略規則。
+
+寫入失敗時警告一次並停用後續記錄，遊戲繼續；不為補日誌重送 API、不改變重試規則。程式只記錄啟用後的執行，不能還原上次未記錄的原始回答。診斷模式不會修正 empty_text 本身，需根據實際 response 與 validation 判斷原因。

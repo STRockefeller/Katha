@@ -23,6 +23,7 @@ type Model struct {
 	DisableFormatRepair bool
 	OnFormatRepair      func(string)
 	OnMemoryWarning     func(string)
+	Trace               func(TraceEvent)
 }
 type publicPlayer struct {
 	Facts string `json:"public_facts,omitempty"`
@@ -45,7 +46,38 @@ type followUpTarget struct {
 	Answer   string `json:"answer"`
 }
 
-func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
+func (m Model) Act(ctx context.Context, v game.View) (accepted game.Command, actErr error) {
+	invocation := uint64(0)
+	if m.Trace != nil {
+		invocation = traceSequence.Add(1)
+	}
+	attempt := 0
+	emit := func(e TraceEvent) {
+		if m.Trace == nil {
+			return
+		}
+		e.Invocation = invocation
+		e.Revision = v.Revision
+		e.PlayerID = v.PlayerID
+		e.Phase = v.Phase
+		if e.Attempt == 0 {
+			e.Attempt = attempt
+		}
+		m.Trace(e)
+	}
+	validation := func(c game.Command, problem error) {
+		e := TraceEvent{Kind: "validation", Command: commandForTrace(c)}
+		traceProblem(&e, problem)
+		emit(e)
+	}
+	defer func() {
+		e := TraceEvent{Kind: "operation_result"}
+		traceProblem(&e, actErr)
+		if actErr == nil {
+			e.Command = commandForTrace(accepted)
+		}
+		emit(e)
+	}()
 	var empty game.Command
 	options := game.Options(m.Scenario, m.State)
 	viewsEnabled := *options.PrivateViews
@@ -195,7 +227,24 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		}
 	}()
 	generate := func(config llm.Config, msgs []llm.Message) (llm.Result, error) {
-		result, err := m.Client.Generate(ctx, llm.Request{Config: config, Messages: msgs})
+		attempt++
+		purpose := "initial"
+		if attempt > 1 {
+			purpose = "format_repair"
+		}
+		request := llm.Request{Config: config, Messages: append([]llm.Message(nil), msgs...)}
+		requestCopy := request
+		requestCopy.Messages = append([]llm.Message(nil), request.Messages...)
+		emit(TraceEvent{Kind: "request", Purpose: purpose, Request: &requestCopy})
+		callContext := ctx
+		if m.Trace != nil {
+			callContext = llm.WithHTTPTrace(ctx, func(h llm.HTTPTrace) { emit(TraceEvent{Kind: "http", Purpose: purpose, HTTP: &h}) })
+		}
+		result, err := m.Client.Generate(callContext, request)
+		responseCopy := result
+		e := TraceEvent{Kind: "response", Purpose: purpose, Response: &responseCopy}
+		traceProblem(&e, err)
+		emit(e)
 		usage.PromptTokens += result.Usage.PromptTokens
 		usage.CompletionTokens += result.Usage.CompletionTokens
 		usage.TotalTokens += result.Usage.TotalTokens
@@ -228,6 +277,7 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 			perspective, problem = validatePerspective(out, v, roster)
 		}
 	}
+	validation(command, problem)
 	if problem != nil {
 		var outputErr *outputError
 		if m.DisableFormatRepair || !errors.As(problem, &outputErr) || !outputErr.repairable {
@@ -260,22 +310,28 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		}
 		out, err = decodeOutput(repaired.Content)
 		if err != nil {
+			validation(game.Command{}, err)
 			return empty, fmt.Errorf("一次格式補正後仍無效: %w", err)
 		}
 		command, err = validateAction(out, v, m.Config.MaxOutputChars)
 		if err != nil {
+			validation(command, err)
 			return empty, err
 		}
 		command = m.filterEntityMentions(command)
 		if locked != nil && !sameStory(*locked, command) {
-			return empty, outputProblem("repair_changed_story", "格式補正改寫了原有故事，未接受此操作", false)
+			problem := outputProblem("repair_changed_story", "格式補正改寫了原有故事，未接受此操作", false)
+			validation(command, problem)
+			return empty, problem
 		}
 		if err = validateOutputMemory(command, m.State); err != nil {
+			validation(command, err)
 			return empty, fmt.Errorf("一次格式補正後仍無效: %w", err)
 		}
 		if viewsEnabled {
 			perspective, err = validatePerspective(out, v, roster)
 		}
+		validation(command, err)
 		if err != nil {
 			return empty, fmt.Errorf("一次格式補正後仍無效: %w", err)
 		}

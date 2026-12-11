@@ -8,3 +8,6 @@
 
 # User-editable resources, including provider configuration.
 /userdata/
+
+# Private diagnostic traces (prompts, responses and sealed endings).
+/logs/

@@ -82,6 +82,7 @@ func (c *Client) Generate(ctx context.Context, r llm.Request) (result llm.Result
 	if err != nil {
 		return result, err
 	}
+	llm.TraceHTTP(ctx, "localllm", "request", 0, body, nil)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return result, fmt.Errorf("無法建立本機 LLM 請求")
@@ -98,6 +99,10 @@ func (c *Client) Generate(ctx context.Context, r llm.Request) (result llm.Result
 		return result, fmt.Errorf("本機 LLM 連線失敗；請確認 llama-server 與 base_url，不會轉用雲端服務")
 	}
 	defer response.Body.Close()
+	if response.StatusCode != 200 && llm.HasHTTPTrace(ctx) {
+		debugBody, debugErr := io.ReadAll(io.LimitReader(response.Body, (2<<20)+1))
+		llm.TraceHTTP(ctx, "localllm", "response", response.StatusCode, debugBody, debugErr)
+	}
 	if response.StatusCode != 200 {
 		hint := "請檢查本機服務"
 		switch response.StatusCode {
@@ -113,6 +118,7 @@ func (c *Client) Generate(ctx context.Context, r llm.Request) (result llm.Result
 		return result, fmt.Errorf("本機 LLM HTTP %d；%s", response.StatusCode, hint)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, (2<<20)+1))
+	llm.TraceHTTP(ctx, "localllm", "response", response.StatusCode, data, err)
 	if err != nil {
 		return result, fmt.Errorf("本機 LLM 回應讀取失敗")
 	}

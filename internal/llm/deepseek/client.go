@@ -61,6 +61,7 @@ func (c *Client) Generate(ctx context.Context, r llm.Request) (result llm.Result
 	if err != nil {
 		return result, err
 	}
+	llm.TraceHTTP(ctx, "deepseek", "request", 0, body, nil)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return result, fmt.Errorf("cannot create DeepSeek request")
@@ -75,6 +76,10 @@ func (c *Client) Generate(ctx context.Context, r llm.Request) (result llm.Result
 		return result, fmt.Errorf("DeepSeek 連線失敗；請檢查網路後重試")
 	}
 	defer response.Body.Close()
+	if response.StatusCode != 200 && llm.HasHTTPTrace(ctx) {
+		debugBody, debugErr := io.ReadAll(io.LimitReader(response.Body, (2<<20)+1))
+		llm.TraceHTTP(ctx, "deepseek", "response", response.StatusCode, debugBody, debugErr)
+	}
 	if response.StatusCode != http.StatusOK {
 		hint := "請檢查設定或稍後重試"
 		switch response.StatusCode {
@@ -91,6 +96,7 @@ func (c *Client) Generate(ctx context.Context, r llm.Request) (result llm.Result
 		return result, fmt.Errorf("DeepSeek HTTP %d；%s", response.StatusCode, hint)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, (2<<20)+1))
+	llm.TraceHTTP(ctx, "deepseek", "response", response.StatusCode, data, err)
 	if err != nil {
 		return result, fmt.Errorf("DeepSeek 回應讀取失敗")
 	}

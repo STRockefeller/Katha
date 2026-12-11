@@ -12,6 +12,7 @@ import (
 	"os"
 
 	"katha/internal/config"
+	"katha/internal/debuglog"
 	"katha/internal/game"
 	"katha/internal/llm"
 	"katha/internal/llm/deepseek"
@@ -47,6 +48,12 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 	save := flags.String("save", "saves/game.json", "JSON 存檔路徑；new 不覆寫現有遊戲")
 	autoAdvance := flags.Bool("auto-advance", false, "自動繼續段落，供批次或快速測試使用")
 	formatRepair := flags.Bool("format-repair", true, "輸出格式錯誤時最多補正一次；可設 false 關閉額外呼叫")
+	var debug bool
+	var debugPath string
+	if command != "export" {
+		flags.BoolVar(&debug, "debug", false, "將私有診斷 JSONL 寫入 logs/（不呼叫額外 API）")
+		flags.StringVar(&debugPath, "debug-log", "", "指定新的私有診斷 JSONL 檔案；存在時拒絕覆寫")
+	}
 	var resource *string
 	var count, human *int
 	var maxTurns *int
@@ -80,6 +87,26 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments: %v", flags.Args())
+	}
+	var diagnostic *debuglog.Log
+	if debug || debugPath != "" {
+		if debugPath != "" && (sameDebugPath(debugPath, *save) || (*output != "" && sameDebugPath(debugPath, *output)) || (*output == "" && sameDebugPath(debugPath, *save+".story.md"))) {
+			return fmt.Errorf("debug log 不可與存檔或故事匯出使用相同路徑")
+		}
+		if debugPath != "" {
+			for _, input := range []*string{resource, configPath, personaPath} {
+				if input != nil && *input != "" && sameDebugPath(debugPath, *input) {
+					return fmt.Errorf("debug log 不可與輸入 YAML 使用相同路徑")
+				}
+			}
+		}
+		var openErr error
+		diagnostic, openErr = debuglog.Open(debugPath)
+		if openErr != nil {
+			return fmt.Errorf("無法建立 debug log：%w", openErr)
+		}
+		defer diagnostic.Close()
+		fmt.Fprintln(out, "Debug log：", diagnostic.Path())
 	}
 	file := storage.File{Path: *save}
 	var s *session.Session
@@ -239,6 +266,29 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, makeCl
 		fmt.Fprintln(out, "\n已保存的故事：\n"+session.Story(s.Checkpoint()))
 	}
 	t := newTerminal(ctx, in, out)
+	if diagnostic != nil {
+		t.debugPath = diagnostic.Path()
+		diagnostic.SetSecrets(debugSecrets(s.Checkpoint().Players))
+		warned := false
+		t.record = func(kind string, data any) {
+			if writeErr := diagnostic.Record(kind, data); writeErr != nil && !warned {
+				warned = true
+				fmt.Fprintln(out, "Debug log 寫入失敗，後續記錄停用；遊戲照常進行：", writeErr)
+			}
+		}
+		t.trace = func(event player.TraceEvent) { t.record("model", event) }
+		cp := s.Checkpoint()
+		t.record("session", struct {
+			GameID          string           `json:"game_id"`
+			Command         string           `json:"command"`
+			Save            string           `json:"save"`
+			Seed            int64            `json:"seed"`
+			ScenarioID      string           `json:"scenario_id"`
+			ScenarioVersion string           `json:"scenario_version"`
+			Play            game.PlayOptions `json:"play"`
+		}{cp.GameID, command, *save, cp.Seed, cp.Scenario.ID, cp.Scenario.Version, game.Options(cp.Scenario, cp.State)})
+	}
+
 	t.pauses = !*autoAdvance
 	t.formatRepair = *formatRepair
 	if command == "resume" {
@@ -288,8 +338,14 @@ func playWithClients(ctx context.Context, s *session.Session, t *terminal, path 
 				continue
 			}
 			if err = s.RetrySave(); err != nil {
+				if t.record != nil {
+					t.record("save_failed", map[string]any{"revision": s.Snapshot().Revision, "error": err.Error()})
+				}
 				fmt.Fprintln(t.out, "存檔失敗：", err)
 				continue
+			}
+			if t.record != nil {
+				t.record("committed", map[string]any{"revision": s.Snapshot().Revision, "after_save_retry": true})
 			}
 			showAccepted(s, t.out)
 			if err = t.pause(ctx); err != nil {
@@ -342,7 +398,12 @@ func playWithClients(ctx context.Context, s *session.Session, t *terminal, path 
 			adapter = t
 		} else if session.IsModel(backend) {
 			cfg := s.PlayerConfig(v.PlayerID)
-			adapter = player.Model{Client: clientFor(v.PlayerID), Config: cfg.Generation, Instructions: cfg.Instructions, Scenario: s.Scenario(), State: s.Snapshot(), OwnPerspective: s.Perspective(v.PlayerID), DisableFormatRepair: !t.formatRepair, OnMemoryWarning: func(warning string) { fmt.Fprintln(t.out, warning) }, OnFormatRepair: func(code string) {
+			adapter = player.Model{Trace: t.trace, Client: clientFor(v.PlayerID), Config: cfg.Generation, Instructions: cfg.Instructions, Scenario: s.Scenario(), State: s.Snapshot(), OwnPerspective: s.Perspective(v.PlayerID), DisableFormatRepair: !t.formatRepair, OnMemoryWarning: func(warning string) {
+				fmt.Fprintln(t.out, warning)
+				if t.record != nil {
+					t.record("memory_warning", map[string]any{"revision": v.Revision, "player_id": v.PlayerID, "message": warning})
+				}
+			}, OnFormatRepair: func(code string) {
 				fmt.Fprintf(t.out, "LLM 正在補正輸出格式一次（%s），不重新創作已合法的故事。\n", code)
 			}, UpdatePerspective: func(p llm.Perspective) { perspective = p }, Observe: func(u llm.Usage) {
 				usage = u
@@ -360,6 +421,9 @@ func playWithClients(ctx context.Context, s *session.Session, t *terminal, path 
 			}
 			if session.IsModel(backend) {
 				fmt.Fprintln(t.out, "LLM 操作未接受：", err)
+				if t.debugPath != "" {
+					fmt.Fprintf(t.out, "Debug：%s（revision=%d，player=%s）\n", t.debugPath, v.Revision, v.PlayerID)
+				}
 				for {
 					choice, readErr := t.read(ctx, "輸入 retry 重新呼叫；/quit 離開，目前回合保持不變 > ")
 					if readErr != nil {
@@ -379,6 +443,9 @@ func playWithClients(ctx context.Context, s *session.Session, t *terminal, path 
 			return err
 		}
 		c.ID = s.CommandID()
+		if t.record != nil {
+			t.record("submit", map[string]any{"command_id": c.ID, "revision": c.Revision, "player_id": c.PlayerID, "action": c.Action})
+		}
 		if session.IsModel(backend) {
 			if perspective.PlayerID != "" {
 				err = s.SubmitGeneratedWithPerspective(c, usage, perspective)
@@ -390,10 +457,19 @@ func playWithClients(ctx context.Context, s *session.Session, t *terminal, path 
 		}
 		if err != nil {
 			if s.HasPending() {
+				if t.record != nil {
+					t.record("save_failed", map[string]any{"command_id": c.ID, "error": err.Error()})
+				}
 				fmt.Fprintln(t.out, "存檔失敗：", err)
 				continue
 			}
+			if t.record != nil {
+				t.record("submit_rejected", map[string]any{"command_id": c.ID, "error": err.Error()})
+			}
 			return err
+		}
+		if t.record != nil {
+			t.record("committed", map[string]any{"revision": s.Snapshot().Revision})
 		}
 		showAccepted(s, t.out)
 		if err = t.pause(ctx); err != nil {

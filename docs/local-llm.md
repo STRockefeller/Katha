@@ -92,3 +92,13 @@ go run ./cmd/katha resume -save saves/local-game.json
 - 本機 context 不是無限：max_input_bytes 只是應用程式的位元組上限，不等於模型 token 數。server 也可能依版本與設定裁切輸入；請將其 context 配置足夠、控制局長，並查看 server 日誌。Katha 本身不摘要或裁切故事。
 
 用量取自相容 API 的 prompt_tokens／completion_tokens／total_tokens，無提供時為零；耗時由客戶端量測。成功操作的 metadata 使用 provider: localllm，私有看法、知識隔離及自動存檔與其他來源共用。
+
+## 查看原始模型回應
+
+若反覆遇到 empty_text、輸出欄位不符或 private_views 缺漏，可直接恢復原局並啟用 -debug：
+
+```powershell
+go run ./cmd/katha resume -save saves/local-game.json -debug
+```
+
+畫面會顯示 logs/ 下的新 JSONL 路徑，包含原始 HTTP body、送入解析器的 Content 與驗證錯誤，方便區分模型輸出問題和接口／解析問題。日誌含角色私有資料，不要直接當公開故事分享。詳見[私有診斷日誌](authoring.md#私有診斷日誌)。
