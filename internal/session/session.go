@@ -113,6 +113,9 @@ func Restore(cp Checkpoint, store Store) (*Session, error) {
 }
 
 func validateConfigs(cp Checkpoint) error {
+	if cp.State.Narrative != nil && cp.State.Narrative.Seed != cp.Seed {
+		return fmt.Errorf("narrative seed differs from game seed")
+	}
 	if cp.FormatVersion != FormatVersion {
 		return fmt.Errorf("unsupported save format %d", cp.FormatVersion)
 	}

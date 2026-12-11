@@ -17,7 +17,7 @@ func Story(cp Checkpoint) string {
 		status = "已完成"
 	}
 	fmt.Fprintf(&out, "狀態：%s；已完成回合：%d\n\n", status, cp.State.CompletedTurns)
-	for _, r := range cp.State.Records {
+	for _, r := range cp.State.Records[:game.UnsealedRecordCount(cp.State)] {
 		if r.Action == game.CreateCharacter {
 			fmt.Fprintf(&out, "## 角色：%s（%s）\n\n", r.Character.Name, r.PlayerID)
 			for _, p := range cp.State.Players {

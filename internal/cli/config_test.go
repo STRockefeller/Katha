@@ -89,3 +89,36 @@ func TestCommandLineOverridesProviderAndModel(t *testing.T) {
 		}
 	}
 }
+
+func TestViewsOffCompletesWithoutPerspectiveMetadata(t *testing.T) {
+	factory, calls := mockDeepSeek(t, false)
+	data, err := os.ReadFile(fixtureResource(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec game.Scenario
+	if err = yaml.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	chance := 0.0
+	off := false
+	spec.Play = &game.PlayOptions{FollowUpProbability: &chance, PrivateViews: &off}
+	dir := t.TempDir()
+	resource := filepath.Join(dir, "no-views.yaml")
+	data, _ = yaml.Marshal(spec)
+	if err = os.WriteFile(resource, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	save := filepath.Join(dir, "game.json")
+	var out bytes.Buffer
+	if err = runFastInternal(context.Background(), []string{"new", "-scenario", resource, "-backend", "deepseek", "-human-seat", "0", "-save", save}, strings.NewReader(""), &out, factory); err != nil {
+		t.Fatal(err)
+	}
+	cp, err := (storage.File{Path: save}).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cp.State.Phase != game.Finished || len(cp.Perspectives) != 0 || calls.Load() != 12 {
+		t.Fatal("views-off game failed or made extra calls", calls.Load())
+	}
+}

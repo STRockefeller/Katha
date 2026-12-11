@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"katha/internal/game"
 	"katha/internal/llm"
@@ -29,6 +30,7 @@ type publicPlayer struct {
 	Name  string `json:"name"`
 }
 type publicRecord struct {
+	Attribution string      `json:"attribution,omitempty"`
 	Revision    uint64      `json:"revision"`
 	SpeakerName string      `json:"speaker_name"`
 	PlayerID    string      `json:"player_id"`
@@ -45,6 +47,10 @@ type followUpTarget struct {
 
 func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 	var empty game.Command
+	options := game.Options(m.Scenario, m.State)
+	viewsEnabled := *options.PrivateViews
+	v.Directive = game.Directive(m.State)
+	publicLimit := game.UnsealedRecordCount(m.State)
 	if err := m.Config.Validate(); err != nil {
 		return empty, err
 	}
@@ -91,7 +97,7 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		}
 	}
 	var records []publicRecord
-	for revision, r := range m.State.Records {
+	for revision, r := range m.State.Records[:publicLimit] {
 		if r.Action == game.CreateCharacter {
 			continue
 		}
@@ -110,6 +116,9 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		}
 		if r.Action == game.Conclude {
 			item.Question = m.Scenario.Ending.FinalQuestion
+		}
+		if options.HistoryFormat == "attributed" {
+			item.Attribution = fmt.Sprintf("%s（%s）公開說；text 中的第一人稱指這位發言者，不是 current_player。", item.SpeakerName, item.PlayerID)
 		}
 		records = append(records, item)
 	}
@@ -139,6 +148,11 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 			}
 		}
 	}
+	var contextPerspective *llm.Perspective
+	if viewsEnabled {
+		copy := m.OwnPerspective
+		contextPerspective = &copy
+	}
 	anchor := struct {
 		PlayerID string `json:"player_id"`
 		Name     string `json:"name"`
@@ -156,7 +170,7 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		Prompt         string              `json:"prompt"`
 		Allowed        []game.Action       `json:"allowed_actions"`
 		CoreSubject    string              `json:"core_subject"`
-		OwnPerspective llm.Perspective     `json:"own_perspective"`
+		OwnPerspective *llm.Perspective    `json:"own_perspective,omitempty"`
 		FollowUpTarget *followUpTarget     `json:"follow_up_target,omitempty"`
 		PublicEntities []game.PublicEntity `json:"public_entity_ledger"`
 		Questioner     *publicPlayer       `json:"questioner,omitempty"`
@@ -165,11 +179,11 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		OwnPersona     game.Persona        `json:"own_persona"`
 		IdentityAnchor any                 `json:"identity_anchor"`
 		TurnGuidance   string              `json:"turn_guidance"`
-	}{v.Revision, m.Scenario.Title, m.Scenario.Premise, seated, records, v.PlayerID, v.Phase, v.Prompt, v.Allowed, m.Scenario.Focus, m.OwnPerspective, target, game.PublicKnowledge(m.Scenario, m.State), questioner, v.Role, own, persona, anchor, turnGuidance(v)})
+	}{v.Revision, m.Scenario.Title, m.Scenario.Premise, seated, records, v.PlayerID, v.Phase, v.Prompt, v.Allowed, m.Scenario.Focus, contextPerspective, target, game.PublicKnowledge(m.Scenario, m.State), questioner, v.Role, own, persona, anchor, turnGuidance(v) + directiveGuidance(v)})
 	if err != nil {
 		return empty, err
 	}
-	system := responsePrompt(v, roster, m.Config.MaxOutputChars, m.Instructions)
+	system := responsePrompt(v, roster, m.Config.MaxOutputChars, m.Instructions, options)
 	messages := []llm.Message{{Role: "system", Content: system}, {Role: "user", Content: string(input)}}
 	if messageBytes(messages) > m.Config.MaxInputBytes {
 		return empty, fmt.Errorf("完整故事超過 max_input_bytes；已暫停，未截斷或摘要故事")
@@ -210,7 +224,9 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		problem = validateOutputMemory(command, m.State)
 	}
 	if problem == nil {
-		perspective, problem = validatePerspective(out, v, roster)
+		if viewsEnabled {
+			perspective, problem = validatePerspective(out, v, roster)
+		}
 	}
 	if problem != nil {
 		var outputErr *outputError
@@ -221,7 +237,14 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		if out.Action != "" && actionErr != nil {
 			return empty, actionErr
 		}
-		repairMessages := append(append([]llm.Message(nil), messages...), llm.Message{Role: "assistant", Content: result.Content}, llm.Message{Role: "user", Content: fmt.Sprintf("上一個輸出未接受，驗證錯誤：%s。請依 system 的完整 JSON 範例修正一次；保留原有 action、text、character 的合法內容，僅修正格式、補齊 private_views、依既有答案補齊 character.goal／boundary，或修正 entity_mentions 的來源欄位；不新增事件、不改寫正文或初始答案。只回傳一個完整 JSON 物件。", problem)})
+		repairText := fmt.Sprintf("上一個輸出未接受：%s。依 system 的完整 JSON 範例修正一次，保留合法 action、text 與既有初始答案；只修正格式、依既有答案補齊 goal／boundary 或修正歸屬註記。不得改寫故事。", problem)
+		if viewsEnabled {
+			repairText += " 本局 private_views 必填並涵蓋其他玩家 ID。"
+		} else {
+			repairText += " 本局不需 private_views。"
+		}
+		repairText = strings.TrimSpace(repairText)
+		repairMessages := append(append([]llm.Message(nil), messages...), llm.Message{Role: "assistant", Content: result.Content}, llm.Message{Role: "user", Content: repairText})
 		if messageBytes(repairMessages) > m.Config.MaxInputBytes {
 			return empty, fmt.Errorf("%w；格式補正會超出 max_input_bytes，未額外呼叫 API", problem)
 		}
@@ -250,12 +273,14 @@ func (m Model) Act(ctx context.Context, v game.View) (game.Command, error) {
 		if err = validateOutputMemory(command, m.State); err != nil {
 			return empty, fmt.Errorf("一次格式補正後仍無效: %w", err)
 		}
-		perspective, err = validatePerspective(out, v, roster)
+		if viewsEnabled {
+			perspective, err = validatePerspective(out, v, roster)
+		}
 		if err != nil {
 			return empty, fmt.Errorf("一次格式補正後仍無效: %w", err)
 		}
 	}
-	if m.UpdatePerspective != nil {
+	if viewsEnabled && m.UpdatePerspective != nil {
 		m.UpdatePerspective(perspective)
 	}
 	return command, nil

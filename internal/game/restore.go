@@ -16,9 +16,17 @@ func (e *Engine) Clone() *Engine {
 // Restore validates the saved actual deck and replays accepted operations to
 // verify all derived state. It never regenerates answers or reshuffles cards.
 func Restore(resource Scenario, saved State) (*Engine, error) {
-	e, err := New(resource, saved.Players, 0)
+	seed := int64(0)
+	if saved.Narrative != nil {
+		seed = saved.Narrative.Seed
+	}
+	e, err := New(resource, saved.Players, seed)
 	if err != nil {
 		return nil, fmt.Errorf("restore players/scenario: %w", err)
+	}
+	e.state.SealedFinale = saved.SealedFinale
+	if saved.Narrative == nil {
+		e.state.Narrative = nil
 	}
 	if err := validateDeck(resource, saved.Deck); err != nil {
 		return nil, err

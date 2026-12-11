@@ -1,6 +1,6 @@
 schema_version: 1
 id: last_voyage
-version: "1.4"
+version: "1.5"
 title: 最後的航程
 premise: >-
   船長瑪菈帶著你們駛向一座因連日地震而下沉的島。她左手缺了兩根手指，總把港務局的銅哨掛在領口。
@@ -8,6 +8,13 @@ premise: >-
   船長公開宣布：她要去島上療養院接出尚未撤離的人。從碼頭往返療養院至少四十分鐘；抵岸後三十分鐘內必須開船，否則潮水會淹過唯一能出港的水道。
   每個人都聽見這兩個互相衝突的時間。船長仍命人準備靠岸，沒有解釋如何解決。島上還有什麼、你們各自為何同行，由回答逐步建立。
 focus: 船長
+play:
+  follow_up_probability: 0.5
+  connections: [core, core, other_player, history, direct, direct]
+  tones: [] # Optional: [light, gray, shadow]; repeated entries add weight.
+  private_views: true # Set false to test without ongoing private opinions.
+  prompt_format: xml
+  history_format: attributed
 players:
   min: 3
   max: 3

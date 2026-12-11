@@ -17,6 +17,8 @@ func fixture(t *testing.T) game.Scenario {
 	if err != nil {
 		t.Fatal(err)
 	}
+	probability := 1.0
+	s.Play = &game.PlayOptions{FollowUpProbability: &probability}
 	return s
 }
 func players() []game.Player {

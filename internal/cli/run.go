@@ -313,6 +313,18 @@ func playWithClients(ctx context.Context, s *session.Session, t *terminal, path 
 			}
 		}
 		fmt.Fprintf(t.out, "\n[%s] %s\n", phaseLabel(v.Phase), name)
+		if d := v.Directive; d != nil {
+			if v.Phase == game.Answer {
+				labels := map[string]string{"core": "核心關聯", "other_player": "其他玩家的公開資訊", "history": "前文的新後果", "direct": "直接回答"}
+				fmt.Fprintln(t.out, "本回合敘事方向：", labels[d.Connection])
+				if d.Tone != "" {
+					fmt.Fprintln(t.out, "本段基調（不合適可降低強度）：", map[string]string{"light": "光明", "gray": "灰色", "shadow": "陰影"}[d.Tone])
+				}
+			}
+			if v.Phase == game.FollowUp {
+				fmt.Fprintln(t.out, "獲得追問機會，可略過；方向：", map[string]string{"motivation": "質疑動機（不預設有罪）", "cost": "揭露代價", "contradiction": "檢視公開矛盾或尚未交代的取捨"}[d.QuestionDirection])
+			}
+		}
 		if s.Backend(v.PlayerID) == session.Manual && v.Phase == game.Setup {
 			fmt.Fprintf(t.out, "你的角色：%s\n%s\n", v.Role.Title, v.Role.Background+"\n"+v.Role.PublicFacts)
 			if p := state.Players[state.Actor].Persona; p.ID != "" {
@@ -368,7 +380,11 @@ func playWithClients(ctx context.Context, s *session.Session, t *terminal, path 
 		}
 		c.ID = s.CommandID()
 		if session.IsModel(backend) {
-			err = s.SubmitGeneratedWithPerspective(c, usage, perspective)
+			if perspective.PlayerID != "" {
+				err = s.SubmitGeneratedWithPerspective(c, usage, perspective)
+			} else {
+				err = s.SubmitGenerated(c, usage)
+			}
 		} else {
 			err = s.Submit(c)
 		}
@@ -396,6 +412,19 @@ func showAccepted(s *session.Session, out io.Writer) {
 	state := s.Snapshot()
 	r := state.Records[len(state.Records)-1]
 	fmt.Fprintf(out, "已存檔 #%d｜%s｜%s\n", state.Revision, r.PlayerID, r.Action)
+	if r.Action == game.Conclude && state.SealedFinale {
+		if state.Phase != game.Finished {
+			fmt.Fprintln(out, "結局已封存，等待所有玩家提交。")
+			return
+		}
+		fmt.Fprintln(out, "所有結局已提交，一起揭露：")
+		for _, ending := range state.Records {
+			if ending.Action == game.Conclude {
+				fmt.Fprintf(out, "%s：%s\n", ending.PlayerID, ending.Text)
+			}
+		}
+		return
+	}
 	if r.Action == game.CreateCharacter {
 		fmt.Fprintln(out, r.Character.Name)
 		for _, p := range state.Players {

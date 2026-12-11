@@ -71,6 +71,8 @@ type Event struct {
 	Revision                        uint64
 }
 type State struct {
+	Narrative       *NarrativePlan `json:",omitempty"`
+	SealedFinale    bool           `json:",omitempty"`
 	RulesVersion    int
 	TurnOrder       []int
 	Revision        uint64
@@ -87,12 +89,13 @@ type State struct {
 	Records         []Record
 }
 type View struct {
-	Revision uint64
-	Phase    Phase
-	PlayerID string
-	Role     Role
-	Prompt   string
-	Allowed  []Action
+	Directive *TurnDirective `json:",omitempty"`
+	Revision  uint64
+	Phase     Phase
+	PlayerID  string
+	Role      Role
+	Prompt    string
+	Allowed   []Action
 }
 
 // Engine owns its data. Snapshots and returned views can be changed by callers
@@ -190,13 +193,13 @@ func New(s Scenario, players []Player, seed int64) (*Engine, error) {
 	}
 	orderRNG := rand.New(rand.NewSource(seed ^ 0x5455524e))
 	orderRNG.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
-	return &Engine{scenario: s, state: State{RulesVersion: 1, TurnOrder: order, Answerer: order[0], Actor: order[0], Phase: Setup, Players: slices.Clone(players), Characters: make([]Character, len(players)), Deck: deck, FollowUpCounts: make([]int, len(players))}}, nil
+	return &Engine{scenario: s, state: State{Narrative: planNarrative(s, seed, len(players)), SealedFinale: true, RulesVersion: 1, TurnOrder: order, Answerer: order[0], Actor: order[0], Phase: Setup, Players: slices.Clone(players), Characters: make([]Character, len(players)), Deck: deck, FollowUpCounts: make([]int, len(players))}}, nil
 }
 
 func (e *Engine) Snapshot() State { return cloneState(e.state) }
 func (e *Engine) View() View {
 	s := e.state
-	v := View{Revision: s.Revision, Phase: s.Phase}
+	v := View{Revision: s.Revision, Phase: s.Phase, Directive: Directive(s)}
 	if s.Phase == Finished {
 		return v
 	}
@@ -292,6 +295,10 @@ func (e *Engine) Apply(c Command) ([]Event, error) {
 			e.draw(&s, &events)
 		}
 	case Answer:
+		if d := Directive(s); d != nil && !d.FollowUp {
+			e.completeTurn(&s, &events)
+			break
+		}
 		s.Actor = nextSeat(s, s.Answerer)
 		if s.RulesVersion == 0 {
 			s.Actor = chooseFollowUp(s)
@@ -377,6 +384,20 @@ func (e *Engine) finale(s *State, events *[]Event) {
 }
 
 func cloneScenario(s Scenario) Scenario {
+	if s.Play != nil {
+		p := *s.Play
+		p.Connections = slices.Clone(p.Connections)
+		p.Tones = slices.Clone(p.Tones)
+		if p.PrivateViews != nil {
+			x := *p.PrivateViews
+			p.PrivateViews = &x
+		}
+		if p.FollowUpProbability != nil {
+			x := *p.FollowUpProbability
+			p.FollowUpProbability = &x
+		}
+		s.Play = &p
+	}
 	s.Roles = slices.Clone(s.Roles)
 	for i := range s.Roles {
 		s.Roles[i].Prompts = slices.Clone(s.Roles[i].Prompts)
@@ -393,6 +414,11 @@ func cloneScenario(s Scenario) Scenario {
 	return s
 }
 func cloneState(s State) State {
+	if s.Narrative != nil {
+		p := *s.Narrative
+		p.Turns = slices.Clone(p.Turns)
+		s.Narrative = &p
+	}
 	s.TurnOrder = slices.Clone(s.TurnOrder)
 	s.Players = slices.Clone(s.Players)
 	s.Deck = slices.Clone(s.Deck)

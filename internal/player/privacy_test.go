@@ -18,6 +18,8 @@ func TestPrivateSetupIsolationAndFollowUpTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	probability := 1.0
+	s.Play = &game.PlayOptions{FollowUpProbability: &probability}
 	s.Roles[0].PublicEntities = nil
 	s.Roles[2].PublicEntities = nil
 	s.Roles[0].Title = "PRIVATE_A_ROLE"

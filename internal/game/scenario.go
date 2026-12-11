@@ -7,6 +7,7 @@ import (
 )
 
 type Scenario struct {
+	Play          *PlayOptions `yaml:"play,omitempty" json:",omitempty"`
 	SchemaVersion int          `yaml:"schema_version"`
 	ID            string       `yaml:"id"`
 	Version       string       `yaml:"version"`
@@ -70,6 +71,9 @@ func required(path, value string) error {
 }
 
 func (s Scenario) Validate() error {
+	if err := validatePlay(s.Play); err != nil {
+		return invalid("play", err.Error())
+	}
 	if s.SchemaVersion != 1 {
 		return invalid("schema_version", "must be 1")
 	}

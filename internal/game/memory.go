@@ -83,7 +83,7 @@ func validateMemory(c Command, s State) error {
 				return fmt.Errorf("unknown entity source")
 			}
 			r := s.Records[e.SourceRevision]
-			if r.Action == CreateCharacter || r.Action == Pass || r.Action == Ask {
+			if r.Action == CreateCharacter || r.Action == Pass || r.Action == Ask || (r.Action == Conclude && s.SealedFinale && s.Phase != Finished) {
 				return fmt.Errorf("entity source must be a public utterance")
 			}
 			text = r.Text
@@ -138,7 +138,7 @@ func PublicKnowledge(scenario Scenario, s State) []PublicEntity {
 			}
 		}
 	}
-	for _, r := range s.Records {
+	for _, r := range s.Records[:UnsealedRecordCount(s)] {
 		if r.Action == CreateCharacter || r.Action == Pass {
 			continue
 		}
@@ -147,7 +147,7 @@ func PublicKnowledge(scenario Scenario, s State) []PublicEntity {
 				continue
 			}
 			source := s.Records[e.SourceRevision]
-			if source.Action == CreateCharacter || source.Action == Ask || source.Action == Pass {
+			if source.Action == CreateCharacter || source.Action == Ask || source.Action == Pass || (source.Action == Conclude && s.SealedFinale && s.Phase != Finished) {
 				continue
 			}
 			add(PublicEntity{EntityMention: e, Source: "utterance", SpeakerID: source.PlayerID, CommandID: source.CommandID})

@@ -22,6 +22,8 @@ func engine(t *testing.T) *game.Engine {
 	if err != nil {
 		t.Fatal(err)
 	}
+	probability := 1.0
+	s.Play = &game.PlayOptions{FollowUpProbability: &probability}
 	s.Cards = append(s.Cards, game.Card{ID: "unused", Text: "UNSEEN_CARD_SECRET"})
 	e, err := game.New(s, []game.Player{{ID: "a", RoleID: "debtor"}, {ID: "b", RoleID: "navigator"}, {ID: "c", RoleID: "passenger"}}, 1)
 	if err != nil {
@@ -65,7 +67,7 @@ func TestModelFullGameAndPublicContext(t *testing.T) {
 				t.Fatal("missing complete example")
 			}
 			var example map[string]any
-			if json.Unmarshal([]byte(system[start+1:end]), &example) != nil || example["private_views"] == nil || example["action"] == nil {
+			if json.NewDecoder(strings.NewReader(system[start+1:])).Decode(&example) != nil || example["private_views"] == nil || example["action"] == nil {
 				t.Fatal("phase example omits required fields")
 			}
 			if strings.Contains(r.Messages[1].Content, "UNSEEN_CARD_SECRET") || strings.Contains(r.Messages[1].Content, "NextDraw") || strings.Contains(r.Messages[1].Content, "Deck") {
@@ -80,7 +82,7 @@ func TestModelFullGameAndPublicContext(t *testing.T) {
 			}
 			publicCount := 0
 			for _, r := range e.Snapshot().Records {
-				if r.Action != game.CreateCharacter {
+				if r.Action != game.CreateCharacter && !(e.Snapshot().SealedFinale && v.Phase == game.Finale && r.Action == game.Conclude) {
 					publicCount++
 				}
 			}
