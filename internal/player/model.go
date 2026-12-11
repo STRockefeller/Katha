@@ -260,6 +260,8 @@ func (m Model) Act(ctx context.Context, v game.View) (accepted game.Command, act
 	if actionErr == nil {
 		command = m.filterEntityMentions(command)
 	}
+	var actionProblem *outputError
+	missingAskText := errors.As(actionErr, &actionProblem) && actionProblem.code == "empty_text" && actionProblem.repairable
 	var locked *game.Command
 	if actionErr == nil {
 		copy := command
@@ -284,10 +286,13 @@ func (m Model) Act(ctx context.Context, v game.View) (accepted game.Command, act
 			return empty, problem
 		}
 		// A recognized but illegal action is never corrected into a legal one.
-		if out.Action != "" && actionErr != nil {
+		if out.Action != "" && actionErr != nil && !missingAskText {
 			return empty, actionErr
 		}
 		repairText := fmt.Sprintf("上一個輸出未接受：%s。依 system 的完整 JSON 範例修正一次，保留合法 action、text 與既有初始答案；只修正格式、依既有答案補齊 goal／boundary 或修正歸屬註記。不得改寫故事。", problem)
+		if missingAskText {
+			repairText = "你已選擇 action=ask，卻漏了 text。保留 action=ask，根據 follow_up_target 的公開回答與本回合追問方向，在 text 補上一句完整追問；不要重新回答原題、不要新增事件或虛構對方秘密，不要把問句放進 private_views 或 entity_mentions。保留已合法的其他欄位，只回傳一個完整 JSON 物件。"
+		}
 		if viewsEnabled {
 			repairText += " 本局 private_views 必填並涵蓋其他玩家 ID。"
 		} else {
@@ -319,6 +324,11 @@ func (m Model) Act(ctx context.Context, v game.View) (accepted game.Command, act
 			return empty, err
 		}
 		command = m.filterEntityMentions(command)
+		if missingAskText && command.Action != game.Ask {
+			problem := outputProblem("repair_changed_action", "補齊追問不得改變原有 ask 操作", false)
+			validation(command, problem)
+			return empty, problem
+		}
 		if locked != nil && !sameStory(*locked, command) {
 			problem := outputProblem("repair_changed_story", "格式補正改寫了原有故事，未接受此操作", false)
 			validation(command, problem)

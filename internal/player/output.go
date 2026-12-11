@@ -146,6 +146,9 @@ func validateAction(out modelOutput, v game.View, maxChars int) (game.Command, e
 				return c, outputProblem("pass_text", "LLM 略過操作必須沒有正文", false)
 			}
 		} else if strings.TrimSpace(c.Text) == "" {
+			if v.Phase == game.FollowUp && c.Action == game.Ask {
+				return c, outputProblem("empty_text", "LLM 已選 ask，但未提供追問正文 text", true)
+			}
 			return c, outputProblem("empty_text", "LLM 故事回答為空", false)
 		}
 	}

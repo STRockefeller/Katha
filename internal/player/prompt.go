@@ -28,13 +28,13 @@ func responsePrompt(v game.View, roster []string, maxChars int, instructions str
 		}
 	case game.FollowUp:
 		for _, action := range v.Allowed {
-			if action == game.Pass {
-				template.Action = game.Pass
+			if action == game.Ask {
+				template.Action = game.Ask
 				break
 			}
 		}
 		if template.Action != game.Pass {
-			template.Text = "一句直接的問題"
+			template.Text = "針對 follow_up_target 的公開回答提出一句完整追問"
 		}
 	case game.Reply:
 		template.Text = "直接回應對方的話"
@@ -124,7 +124,7 @@ func turnGuidance(v game.View) string {
 	case game.Setup:
 		return fmt.Sprintf("先替自己取一個個人姓名，不用職稱、玩家編號或性格名稱當名字。依 current_role.Prompts 逐題回答恰好 %d 題，姓名只放 character.name。另用 character.goal、character.boundary 各一句話固定本人的目標與底線，必須與自己的答案一致，各最多 300 字；不自動向其他玩家公開。每題 2～3 句。先決定自己這次必須保住的具體人或物，再寫與核心的糾葛及自己會拒絕的代價。被重視、證明存在、追求意義不是具體目標。底線須符合公開期限與資源，不能靠多等一會或臨時多出資源消除困境。其他玩家尚未公開的箱中物、目標、往事都不知道，不要替他們創作或拿來當自己的依據。", len(v.Role.Prompts))
 	case game.FollowUp:
-		return "只向 follow_up_target 問一件與自己有關、而且對方尚未回答的具體事情。先看自己的目標：這個答案會改變我的哪個決定？若不會、只是在訪談他的人生觀，或前文已有答案，就 pass 並省略 text。ask 時用一句短問句，直接問行動、條件、承諾或矛盾；不以『你提到』開頭，不摘要引文，不問『代表什麼』，不列 A 或 B 供對方選。對方已說出條件或要求，就不要再問他有什麼條件或要求；沒有另一件真正需要知道的事就 pass。可以表達自己的要求或懷疑，但不得把臆測當作對方秘密。格式範例中的 pass 可改為 ask 並加 text；仍須完整 private_views。只有允許 supplement 時才能補充。"
+		return "只向 follow_up_target 問一件與自己有關、而且對方尚未回答的具體事情。先看自己的目標：這個答案會改變我的哪個決定？若不會、只是在訪談他的人生觀，或前文已有答案，就 pass 並省略 text。ask 時用一句短問句，直接問行動、條件、承諾或矛盾；不以『你提到』開頭，不摘要引文，不問『代表什麼』，不列 A 或 B 供對方選。對方已說出條件或要求，就不要再問他有什麼條件或要求；沒有另一件真正需要知道的事就 pass。可以表達自己的要求或懷疑，但不得把臆測當作對方秘密。ask 必須提供非空的 text，問句寫在 text，不寫在 private_views 或 entity_mentions。若不追問則改 action 為 pass，並省略 text 或用空字串；仍須完整 private_views。只有允許 supplement 時才能補充。"
 	case game.Reply:
 		return "先對照 identity_anchor、questioner 與 public_entity_ledger，確認你是受問者、哪些人或物屬於誰；不是你的目標或物件就指出，不必承接錯誤前提。直接回答目前追問，1～3 句，給一項新資訊或自己的具體決定；可以拒答、否認前提或提出條件。對方要求你解釋抽象詞時，改說自己會做什麼。不重播整段回憶，不分析提問者，不必將分歧圓成共識。"
 	case game.Finale:

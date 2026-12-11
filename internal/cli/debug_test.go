@@ -92,7 +92,7 @@ func TestDebugCapturesEmptyAskHTTPAndResumeWithoutCredentials(t *testing.T) {
 		t.Error("debug used cloud provider")
 		return nil, fmt.Errorf("cloud disabled")
 	}
-	args := []string{"new", "-scenario", resource, "-config", profile, "-human-seat", "0", "-seed", "1", "-save", save, "-debug-log", logPath}
+	args := []string{"new", "-scenario", resource, "-config", profile, "-human-seat", "0", "-seed", "1", "-save", save, "-debug-log", logPath, "-format-repair=false"}
 	if err = runFastInternal(context.Background(), args, strings.NewReader("/quit\n"), &out, cloud); err != nil {
 		t.Fatal(err, out.String())
 	}
@@ -137,7 +137,7 @@ func TestDebugCapturesEmptyAskHTTPAndResumeWithoutCredentials(t *testing.T) {
 		t.Fatal("missing HTTP body or validation error")
 	}
 	// Existing files are protected before any model call.
-	if err = runFastInternal(context.Background(), []string{"resume", "-save", save, "-debug-log", logPath}, strings.NewReader(""), &out, cloud); err == nil {
+	if err = runFastInternal(context.Background(), []string{"resume", "-save", save, "-debug-log", logPath, "-format-repair=false"}, strings.NewReader(""), &out, cloud); err == nil {
 		t.Fatal("existing log overwritten")
 	}
 	after, _ := os.ReadFile(logPath)
@@ -145,7 +145,7 @@ func TestDebugCapturesEmptyAskHTTPAndResumeWithoutCredentials(t *testing.T) {
 		t.Fatal("existing file changed or API called")
 	}
 	next := filepath.Join(dir, "resume.jsonl")
-	if err = runFastInternal(context.Background(), []string{"resume", "-save", save, "-debug-log", next}, strings.NewReader("/quit\n"), &out, cloud); err != nil {
+	if err = runFastInternal(context.Background(), []string{"resume", "-save", save, "-debug-log", next, "-format-repair=false"}, strings.NewReader("/quit\n"), &out, cloud); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 6 {

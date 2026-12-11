@@ -65,7 +65,7 @@ go run ./cmd/katha validate -scenario userdata/scenarios/my-story.yaml
 | `-save` | saves/game.json | 新遊戲不得覆寫既有存檔 |
 | `-export` | `<save>.story.md` | 完成時匯出公開故事 |
 | `-auto-advance` | false | true 時省略段落等待，仍會等待真人輸入與錯誤重試選擇 |
-| `-format-repair` | true | 可補正的輸出格式錯誤最多額外呼叫一次，保留合法故事；false 可關閉，resume 同樣適用 |
+| `-format-repair` | true | 可補正的輸出格式錯誤最多額外呼叫一次，保留合法故事；追問選 ask 卻漏 text 時可補齊一次；false 可關閉，resume 同樣適用 |
 | `-debug` | false | new／resume 自動建立 logs/katha-時間-亂數.jsonl，不改變模型參數或增加呼叫 |
 | `-debug-log` | 不指定 | 指定新的 JSONL 檔案並啟用 debug；既有檔案拒絕覆寫 |
 
@@ -290,3 +290,19 @@ Get-Content logs/local-direct-01.jsonl | ForEach-Object {
 日誌是私有除錯資料：包含每個被呼叫角色的初始問答、目標、看法與未揭露結局，不可當公開故事或其他玩家上下文。程式不擷取認證 headers 或端點 URL，並遮罩本局使用的已知 API 金鑰；使用者寫在故事或提示中的其他敏感內容仍會被記錄。預設 logs/ 不受版控，自訂到其他位置時需自行確認忽略規則。
 
 寫入失敗時警告一次並停用後續記錄，遊戲繼續；不為補日誌重送 API、不改變重試規則。程式只記錄啟用後的執行，不能還原上次未記錄的原始回答。診斷模式不會修正 empty_text 本身，需根據實際 response 與 validation 判斷原因。
+
+## 追問漏 text 的診斷與修正
+
+2026-12-11 的實際 debug log 在 revision 4、player-1 的三次呼叫中，都收到完整合法 JSON、finish_reason=stop，action 都是 ask，但完全沒有 text。輸出的 private_views 和 entity_mentions 很長，不代表模型有寫出追問；解析器沒有刪掉或吞掉正文。
+
+當時追問的完整格式範例是 action=pass，且省略 text，另用文字說明可以改為 ask 並補 text。這容易讓模型只改 action、不補欄位。現在完整範例改為 ask＋非空 text；略過仍合法，須 action=pass 並省略 text 或填空字串。
+
+另外，已選擇合法 ask 但正文缺漏或空白時，預設最多額外呼叫一次，明確要求補上一句追問。這個窄範圍補齊不允許改成 pass、不改寫既有合法正文，也不影響一般回答、回應或結局為空時的處理。再次缺漏仍會停在原回合。可用 -format-repair=false 關閉，包括這次補齊；debug 會記錄 initial／format_repair 兩個 attempt，token 用量包含兩次呼叫。
+
+以原回合的唯讀資料重新測試：兩次停用補正、只使用新提示，都一次產生完整 text，例如「如果航線真的偏離了，你會為誰的安全負責？」；另將舊失敗 JSON 人工回放作為第一個輸出，只發出一次實際補齊請求，也得到非空追問。合計三次本地 API 請求，模型回報仍為同一個 Gemma-4-E4B 衍生量化模型。這是漏欄位的定點驗證，不代表敘事品質或所有格式問題都已解決。
+
+原 debug log 與遊戲存檔沒有改寫；唯讀測試程式、請求與回應在忽略版控的 .tmp/ask-fix-20261211/。若舊的 go run 還停在 retry，先輸入 /quit，重新啟動才能載入修正：
+
+```powershell
+go run ./cmd/katha resume -save saves/local-direct.json -debug
+```

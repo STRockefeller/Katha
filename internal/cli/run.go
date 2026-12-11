@@ -404,7 +404,11 @@ func playWithClients(ctx context.Context, s *session.Session, t *terminal, path 
 					t.record("memory_warning", map[string]any{"revision": v.Revision, "player_id": v.PlayerID, "message": warning})
 				}
 			}, OnFormatRepair: func(code string) {
-				fmt.Fprintf(t.out, "LLM 正在補正輸出格式一次（%s），不重新創作已合法的故事。\n", code)
+				if code == "empty_text" {
+					fmt.Fprintln(t.out, "LLM 正在補齊追問正文一次，保留既有故事。")
+				} else {
+					fmt.Fprintf(t.out, "LLM 正在補正輸出格式一次（%s），不重新創作已合法的故事。\n", code)
+				}
 			}, UpdatePerspective: func(p llm.Perspective) { perspective = p }, Observe: func(u llm.Usage) {
 				usage = u
 				fmt.Fprintf(t.out, "LLM 用量：輸入 %d／輸出 %d tokens，耗時 %d ms\n", u.PromptTokens, u.CompletionTokens, u.DurationMS)

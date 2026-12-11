@@ -29,7 +29,7 @@ func TestTracePreservesEmptyTextFailureWithoutExtraCalls(t *testing.T) {
 	data, _ := json.Marshal(raw)
 	calls := 0
 	var events []player.TraceEvent
-	m := player.Model{Scenario: e.Scenario(), State: e.Snapshot(), Config: llm.DefaultConfig(), Trace: func(x player.TraceEvent) { events = append(events, x) }, Client: generator(func(_ context.Context, _ llm.Request) (llm.Result, error) {
+	m := player.Model{DisableFormatRepair: true, Scenario: e.Scenario(), State: e.Snapshot(), Config: llm.DefaultConfig(), Trace: func(x player.TraceEvent) { events = append(events, x) }, Client: generator(func(_ context.Context, _ llm.Request) (llm.Result, error) {
 		calls++
 		return llm.Result{Content: string(data)}, nil
 	})}
