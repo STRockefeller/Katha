@@ -20,7 +20,7 @@ func Restore(resource Scenario, saved State) (*Engine, error) {
 	if saved.Narrative != nil {
 		seed = saved.Narrative.Seed
 	}
-	e, err := New(resource, saved.Players, seed)
+	e, err := newEngine(resource, saved.Players, seed, false)
 	if err != nil {
 		return nil, fmt.Errorf("restore players/scenario: %w", err)
 	}

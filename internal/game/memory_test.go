@@ -108,4 +108,14 @@ func TestQuestionsCannotEstablishOwnership(t *testing.T) {
 	if _, err := e.Apply(c); err == nil {
 		t.Fatal("question established ownership")
 	}
+	mention := c.PublicEntities[0]
+	c.PublicEntities = nil
+	if _, err := e.Apply(c); err != nil {
+		t.Fatal(err)
+	}
+	reply := fakePlayer(e.View())
+	reply.PublicEntities = []game.EntityMention{mention}
+	if err := game.ValidateMemory(reply, e.Snapshot()); err == nil || game.MemoryErrorCode(err) != "question_source" {
+		t.Fatal("past question missing its diagnostic reason", err)
+	}
 }

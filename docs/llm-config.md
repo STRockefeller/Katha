@@ -32,7 +32,7 @@ llm:
 | llm.max_tokens | 2048 | 1～393216，單次生成 token 上限 |
 | llm.timeout_seconds | 90 | 1～600，包含讀取回應的 HTTP 呼叫時限 |
 | llm.max_input_bytes | 128000 | 1～4194304，system 與 user 訊息內容的 UTF-8 位元組合計 |
-| llm.max_output_chars | 1200 | 1～20000，故事正文，或角色姓名與引導答案合計字元數 |
+| llm.max_output_chars | 1200 | 1～20000，故事正文，或引導答案、goal 與 boundary 合計字元數；固定姓名不計入 |
 
 max_input_bytes 不是精確的 token 數；模型的實際上下文限制仍可能先到。超限時暫停，不截斷或摘要。私有看法另外有合計 2000 字的限制，不占故事正文的 max_output_chars，但仍占 API 生成 token。
 

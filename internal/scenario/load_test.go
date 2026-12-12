@@ -2,6 +2,7 @@ package scenario_test
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -39,6 +40,7 @@ func TestSemanticValidation(t *testing.T) {
 	}{
 		{"version", "schema_version", func(s *game.Scenario) { s.SchemaVersion = 2 }},
 		{"blank title", "title", func(s *game.Scenario) { s.Title = " " }},
+		{"blank role name", "roles[0].name", func(s *game.Scenario) { s.Roles[0].Name = " " }},
 		{"limits", "players", func(s *game.Scenario) { s.Players.Min = 1 }},
 		{"too few roles", "roles", func(s *game.Scenario) { s.Roles = s.Roles[:2] }},
 		{"duplicate role", "roles[1].id", func(s *game.Scenario) { s.Roles[1].ID = s.Roles[0].ID }},
@@ -118,4 +120,28 @@ func FuzzLoad(f *testing.F) {
 		}
 		_, _ = scenario.Load(strings.NewReader(string(b)))
 	})
+}
+
+func TestPresetCompleteExampleHasFixedNames(t *testing.T) {
+	data, err := os.ReadFile("../../presets/scenario-author.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, block := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "```yaml\n")[1:] {
+		example := strings.SplitN(block, "```", 2)[0]
+		if !strings.Contains(example, "schema_version:") {
+			continue
+		}
+		s, err := scenario.Load(strings.NewReader(example))
+		if err != nil {
+			t.Fatal("preset example is not executable", err)
+		}
+		for _, role := range s.Roles {
+			if strings.TrimSpace(role.Name) == "" {
+				t.Fatal("preset name missing")
+			}
+		}
+		return
+	}
+	t.Fatal("preset has no complete YAML example")
 }

@@ -34,7 +34,7 @@ func wireCommand(c game.Command, roster ...string) string {
 	}
 	obj["private_views"] = map[string]any{"core": fmt.Sprintf("我對船長的看法已更新至 %d。", c.Revision), "players": others}
 	if c.Action == game.CreateCharacter {
-		obj["character"] = map[string]any{"name": c.Character.Name, "answers": c.Character.Answers, "goal": c.Character.Goal, "boundary": c.Character.Boundary}
+		obj["character"] = map[string]any{"answers": c.Character.Answers, "goal": c.Character.Goal, "boundary": c.Character.Boundary}
 	} else if c.Action != game.Pass {
 		obj["text"] = c.Text
 	}

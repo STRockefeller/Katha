@@ -22,6 +22,9 @@ func TestPrivateSetupIsolationAndFollowUpTarget(t *testing.T) {
 	s.Play = &game.PlayOptions{FollowUpProbability: &probability}
 	s.Roles[0].PublicEntities = nil
 	s.Roles[2].PublicEntities = nil
+	for i := range s.Roles {
+		s.Roles[i].Name = "Name-" + []string{"a", "b", "c"}[i]
+	}
 	s.Roles[0].Title = "PRIVATE_A_ROLE"
 	s.Roles[2].Title = "PRIVATE_C_ROLE"
 	s.Roles[0].Background = "PRIVATE_A_BACKGROUND"

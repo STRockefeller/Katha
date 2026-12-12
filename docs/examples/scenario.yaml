@@ -1,6 +1,6 @@
 schema_version: 1
 id: last_voyage
-version: "1.5"
+version: "1.6"
 title: 最後的航程
 premise: >-
   船長瑪菈帶著你們駛向一座因連日地震而下沉的島。她左手缺了兩根手指，總把港務局的銅哨掛在領口。
@@ -20,6 +20,7 @@ players:
   max: 3
 roles:
   - id: debtor
+    name: 林海生
     title: 艙務員
     public_facts: 艙務員，穿著袖口磨白的深藍工作服，腰間掛著工具。負責整理甲板與搬運物資。
     public_entities:
@@ -30,6 +31,7 @@ roles:
       - 船長曾替你承擔過哪件事？這次你必須帶回哪個具名的人或哪件實物，而幫她等待療養院的人可能讓你失去它？
       - 你對那件往事隱瞞了什麼？你願意替船長做到哪一步，哪個代價會讓你拒絕？
   - id: navigator
+    name: 簡若舟
     title: 領航員
     public_facts: 領航員，穿著防水短外套，隨身攜帶航圖筒。負責辨認航路與協助掌舵。
     public_entities:
@@ -40,6 +42,7 @@ roles:
       - 上一次來這裡，你與某個人的哪項約定沒能完成？這次你想帶回誰或什麼，為何不能空手返航？
       - 船長曾怎樣幫你，又做過哪件讓你無法信任她的事？為了自己的目標，你願意讓步到哪裡？
   - id: passenger
+    name: 沈默
     title: 臨時乘客
     public_facts: 臨時乘客，穿著灰色長外套，提著一只舊皮箱，沒有分配固定船務。
     public_entities:

@@ -58,6 +58,8 @@ go run ./cmd/katha new -scenario userdata/scenarios/my-story.yaml -config userda
 
 ## 與劇本資料的分工
 
+角色姓名由 scenario.roles[].name 固定，與 persona 分開；同一性格可套在不同姓名的角色上。建角只回答初始問題、私有目標與底線。
+
 persona.description 描述角色的內在傾向，例如價值觀、恐懼、情感、看待關係的方式，留給玩家與 LLM 隨故事演繹。不要在性格池綁定外貌、職務、裝備或固定劇情事實；這些外在資訊放在 scenario.roles[].public_facts，所有人可見。初始引導問答仍由角色本人作答並保密，可塑造個人經歷與動機。
 
 例如「害怕被忽略，習慣先承擔責任」是 persona；「艙務員，穿深藍工作服，負責搬運物資」是 public_facts。

@@ -18,7 +18,7 @@ type privateViews struct {
 	Players []llm.Opinion `json:"players"`
 }
 type outputCharacter struct {
-	Name     string   `json:"name"`
+	Name     string   `json:"name,omitempty"`
 	Answers  []string `json:"answers"`
 	Goal     string   `json:"goal,omitempty"`
 	Boundary string   `json:"boundary,omitempty"`
@@ -119,7 +119,15 @@ func validateAction(out modelOutput, v game.View, maxChars int) (game.Command, e
 	chars := utf8.RuneCountInString(c.Text)
 	if out.Character != nil {
 		c.Character = game.Character{Name: out.Character.Name, Answers: out.Character.Answers, Goal: out.Character.Goal, Boundary: out.Character.Boundary}
-		chars += utf8.RuneCountInString(c.Character.Name) + utf8.RuneCountInString(c.Character.Goal) + utf8.RuneCountInString(c.Character.Boundary)
+		if v.Role.Name != "" {
+			if out.Character.Name != "" && out.Character.Name != v.Role.Name {
+				return c, outputProblem("character_name", "角色姓名由 scenario 固定，不得改名", false)
+			}
+			c.Character.Name = v.Role.Name
+		} else {
+			chars += utf8.RuneCountInString(c.Character.Name) // Legacy model-generated name.
+		}
+		chars += utf8.RuneCountInString(c.Character.Goal) + utf8.RuneCountInString(c.Character.Boundary)
 		for _, a := range c.Character.Answers {
 			chars += utf8.RuneCountInString(a)
 		}

@@ -32,6 +32,18 @@ type PublicEntity struct {
 	MultiplePlayers bool   `json:"multiple_players,omitempty"`
 }
 
+// MemoryValidationError gives debug logs a stable reason without changing filtering.
+type MemoryValidationError struct{ Code, Message string }
+
+func (e *MemoryValidationError) Error() string { return e.Message }
+func memoryError(code, message string) error   { return &MemoryValidationError{code, message} }
+func MemoryErrorCode(err error) string {
+	if e, ok := err.(*MemoryValidationError); ok {
+		return e.Code
+	}
+	return "invalid_memory"
+}
+
 func validEntity(name, kind, relation string) bool {
 	return strings.TrimSpace(name) != "" && utf8.RuneCountInString(name) <= 80 &&
 		(kind == "person" || kind == "object") && strings.TrimSpace(relation) != "" && utf8.RuneCountInString(relation) <= 120
@@ -54,13 +66,13 @@ func validateRoleEntities(r Role) error {
 
 func validateMemory(c Command, s State) error {
 	if (strings.TrimSpace(c.Character.Goal) == "") != (strings.TrimSpace(c.Character.Boundary) == "") || utf8.RuneCountInString(c.Character.Goal) > 300 || utf8.RuneCountInString(c.Character.Boundary) > 300 {
-		return fmt.Errorf("private goal/boundary must be paired and at most 300 characters each")
+		return memoryError("private_stakes", "private goal/boundary must be paired and at most 300 characters each")
 	}
 	if len(c.PublicEntities) > 8 {
-		return fmt.Errorf("at most eight public entity mentions per operation")
+		return memoryError("mention_limit", "at most eight public entity mentions per operation")
 	}
 	if len(c.PublicEntities) > 0 && (c.Action == CreateCharacter || c.Action == Pass) {
-		return fmt.Errorf("setup/pass cannot publish entity mentions")
+		return memoryError("private_or_pass_source", "setup/pass cannot publish entity mentions")
 	}
 	for _, e := range c.PublicEntities {
 		known := false
@@ -69,32 +81,41 @@ func validateMemory(c Command, s State) error {
 				known = true
 			}
 		}
-		if !known || !validEntity(e.Name, e.Kind, e.Relation) || strings.TrimSpace(e.Evidence) == "" || utf8.RuneCountInString(e.Evidence) > 400 || (!strings.Contains(e.Evidence, e.Name) || !strings.Contains(e.Evidence, e.Relation)) {
-			return fmt.Errorf("invalid public entity or associated player")
+		if !known || !validEntity(e.Name, e.Kind, e.Relation) || strings.TrimSpace(e.Evidence) == "" || utf8.RuneCountInString(e.Evidence) > 400 {
+			return memoryError("invalid_entity", "invalid public entity or associated player")
+		}
+		if !strings.Contains(e.Evidence, e.Name) {
+			return memoryError("name_not_in_evidence", "entity name must appear in evidence")
+		}
+		if !strings.Contains(e.Evidence, e.Relation) {
+			return memoryError("relation_not_in_evidence", "entity relation must appear in evidence")
 		}
 		text := c.Text
 		action := c.Action
 		speaker := c.PlayerID
 		if e.SourceRevision > c.Revision {
-			return fmt.Errorf("entity source is in the future")
+			return memoryError("future_source", "entity source is in the future")
 		}
 		if e.SourceRevision < c.Revision {
 			if e.SourceRevision >= uint64(len(s.Records)) {
-				return fmt.Errorf("unknown entity source")
+				return memoryError("unknown_source", "unknown entity source")
 			}
 			r := s.Records[e.SourceRevision]
-			if r.Action == CreateCharacter || r.Action == Pass || r.Action == Ask || (r.Action == Conclude && s.SealedFinale && s.Phase != Finished) {
-				return fmt.Errorf("entity source must be a public utterance")
+			if r.Action == Ask {
+				return memoryError("question_source", "questions are not entity evidence")
+			}
+			if r.Action == CreateCharacter || r.Action == Pass || (r.Action == Conclude && s.SealedFinale && s.Phase != Finished) {
+				return memoryError("non_public_source", "entity source must be a public utterance")
 			}
 			text = r.Text
 			action = r.Action
 			speaker = r.PlayerID
 		}
 		if action == Ask {
-			return fmt.Errorf("questions are not entity evidence")
+			return memoryError("question_source", "questions are not entity evidence")
 		}
 		if !strings.Contains(text, e.Evidence) {
-			return fmt.Errorf("entity evidence must quote its public source exactly")
+			return memoryError("evidence_not_in_source", "entity evidence must quote its public source exactly")
 		}
 		// A first-person quotation belongs to its original speaker. Associating
 		// it with someone else needs that player's public name/ID in the quote.
@@ -106,7 +127,7 @@ func validateMemory(c Command, s State) error {
 				}
 			}
 			if !named {
-				return fmt.Errorf("association with another player requires their public name or ID in evidence")
+				return memoryError("unnamed_associated_player", "association with another player requires their public name or ID in evidence")
 			}
 		}
 	}

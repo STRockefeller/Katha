@@ -108,9 +108,14 @@ func (t *terminal) Act(ctx context.Context, v game.View) (game.Command, error) {
 	switch v.Phase {
 	case game.Setup:
 		c.Action = game.CreateCharacter
-		c.Character.Name, err = t.text(ctx, "角色姓名 > ")
-		if err != nil {
-			return c, err
+		c.Character.Name = v.Role.Name
+		if c.Character.Name == "" { // Only unfinished legacy saves still ask for a name.
+			c.Character.Name, err = t.text(ctx, "角色姓名 > ")
+			if err != nil {
+				return c, err
+			}
+		} else {
+			fmt.Fprintln(t.out, "角色姓名："+c.Character.Name)
 		}
 		for _, p := range v.Role.Prompts {
 			a, err := t.text(ctx, p+" > ")

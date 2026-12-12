@@ -6,7 +6,7 @@
 
 1. 將 preset 全文貼入你選擇的 LLM 的 system prompt；介面不支援時，作為第一則訊息貼入。
 2. 接著提供想創作的需求。可先要概念提案，也可直接要完整 YAML。
-3. 將生成結果另存到 `userdata/scenarios/<id>.yaml`，先驗證格式，再試玩。不要用 preset 本身啟動遊戲。
+3. 確認每個 roles 項目都有固定 name，真人與 AI 不再另取名；缺少時須先補齊。將生成結果另存到 `userdata/scenarios/<id>.yaml`，先驗證格式，再試玩。不要用 preset 本身啟動遊戲。
 
 preset 為自包含版本，不需要把整個 repository、完整遊戲存檔或任何 API 金鑰交給生成模型。個人修改版可複製到 `userdata/presets/scenario-author.md`，放在已忽略版控的 userdata 底下；專案內的 presets 目錄保存公開的標準版本。
 

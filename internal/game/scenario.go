@@ -25,6 +25,7 @@ type PlayerLimits struct {
 	Max int `yaml:"max"`
 }
 type Role struct {
+	Name           string       `yaml:"name" json:",omitempty"`
 	PublicEntities []RoleEntity `yaml:"public_entities,omitempty" json:",omitempty"`
 	// PublicFacts contains observable facts shared with all players. Background remains private for legacy saves.
 	PublicFacts string   `yaml:"public_facts,omitempty" json:",omitempty"`
@@ -70,7 +71,10 @@ func required(path, value string) error {
 	return nil
 }
 
-func (s Scenario) Validate() error {
+func (s Scenario) Validate() error { return s.validate(true) }
+
+// Only saved snapshots may omit names; new games always require them.
+func (s Scenario) validate(requireNames bool) error {
 	if err := validatePlay(s.Play); err != nil {
 		return invalid("play", err.Error())
 	}
@@ -98,6 +102,11 @@ func (s Scenario) Validate() error {
 			return invalid(p+".id", "duplicate role ID")
 		}
 		roles[r.ID] = true
+		if requireNames || r.Name != "" {
+			if err := required(p+".name", r.Name); err != nil {
+				return err
+			}
+		}
 		if err := required(p+".title", r.Title); err != nil {
 			return err
 		}

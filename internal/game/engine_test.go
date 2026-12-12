@@ -38,7 +38,7 @@ func fakePlayer(v game.View) game.Command {
 	c := game.Command{ID: fmt.Sprintf("op-%d", v.Revision), Revision: v.Revision, PlayerID: v.PlayerID, Action: v.Allowed[0], Text: "故事中的一次選擇"}
 	if v.Phase == game.Setup {
 		c.Text = ""
-		c.Character = game.Character{Name: v.PlayerID, Answers: make([]string, len(v.Role.Prompts))}
+		c.Character = game.Character{Name: v.Role.Name, Answers: make([]string, len(v.Role.Prompts))}
 		for i := range c.Character.Answers {
 			c.Character.Answers[i] = "角色的公開背景"
 		}
@@ -334,7 +334,7 @@ func TestFairFollowUpAcrossPlayerCounts(t *testing.T) {
 			var deck []string
 			for i := 0; i < n; i++ {
 				id := fmt.Sprintf("seat-%d", i)
-				s.Roles = append(s.Roles, game.Role{ID: id, Title: id, Prompts: []string{"姓名？"}})
+				s.Roles = append(s.Roles, game.Role{ID: id, Name: id, Title: id, Prompts: []string{"姓名？"}})
 				ps = append(ps, game.Player{ID: id, RoleID: id})
 			}
 			for i := 0; i < n*10; i++ {

@@ -7,7 +7,7 @@
 1. 用 premise 寫出共同處境，給所有人相同的公開起點。
 2. 用 focus 指出故事核心人物／事物，例如船長、女王或即將關閉的城市。
 3. 決定內容能容納的人數範圍，提供至少 max 個不同角色位置。
-4. 每個角色給一段基本背景與一到三個引導問題。姓名由程式另問，不要再問一次。
+4. 每個角色填固定 name、公開背景與一到三個私有引導問題。姓名由程式帶入，不要在 prompts 再問一次。
 5. 寫六張左右、能讓玩家創作關係與選擇的問題卡。
 6. 先用一或兩階段與固定回合結局。能玩完後再試隨機結局卡。
 7. validate，跑一場假玩家流程，再用真人／LLM 試玩問題是否能接續故事。
@@ -40,6 +40,7 @@ go run ./cmd/katha new -scenario userdata/scenarios/my-story.yaml -players 3 -ba
 ```yaml
 roles:
   - id: debtor
+    name: 林海生
     title: 曾受船長恩惠的人
     public_facts: 艙務員，穿著深藍工作服，負責整理甲板與搬運物資。
     prompts:
@@ -47,9 +48,11 @@ roles:
       - 你現在怎麼看待船長？你仍願意同行的原因是什麼？
 ```
 
-id 必須非空且唯一；title 非空；public_facts 可省略，描述所有玩家可見的外表、工作崗位、裝備等客觀事實；內在性格、價值觀、恐懼與情感傾向放在獨立 persona.description；prompts 至少一題，每題非空。別替其他角色決定無法改變的經歷。玩家會自行回答姓名及所有引導問題，才算完成一次角色建立。
+id 必須非空且唯一；name 是必填非空的固定個人姓名，AI 與真人都不能在建角時改名；title 非空，仍是角色位置標籤；public_facts 可省略，描述所有玩家可見的外表、工作崗位、裝備等客觀事實；內在性格、價值觀、恐懼與情感傾向放在獨立 persona.description；prompts 至少一題，每題非空。別替其他角色決定無法改變的經歷。玩家只回答引導問題、私有目標與底線，姓名由程式依角色帶入。LLM 的 character 輸出提供 answers、goal、boundary，不需 name；不同姓名會被拒絕。
 
 角色位置與未指定的角色分配會在開局時隨機決定，發言順序另作隨機。public_facts 和姓名對所有人公開，LLM 的 players 名單、CLI 建角結果及公開故事匯出都會包含這些事實。title 是分配角色時的標籤；若職位需要共同可見，請明寫在 public_facts。prompts、初始答案與 persona 仍只給本人，其他人不知道問過哪些初始問題。
+
+新局會檢查每個 roles[].name，缺少時回報 roles[index].name；舊劇本須先補齊姓名。舊存檔使用自己的劇本快照與原姓名，重播不改名；尚未完成建角且沒有固定姓名的舊存檔仍使用原有取名流程。
 
 舊欄位 background 僅供相容舊劇本與存檔，仍維持私有，不要用它撰寫新的公開資料。遷移時逐項檢查：客觀外在內容移到 public_facts，內在描寫移到 persona.description；勿直接將含秘密的 background 整段複製成公開資訊。舊存檔保留原劇本快照，修改 YAML 只影響新局。
 
@@ -138,6 +141,7 @@ LLM 的安全上限是開局參數 -max-turns，預設 24，不是這份劇本�
 ```yaml
 roles:
   - id: navigator
+    name: 簡若舟
     title: 領航員
     public_facts: 領航員，隨身攜帶航圖筒。
     public_entities:
@@ -150,7 +154,7 @@ roles:
 
 public_entities 可省略，每個角色最多 16 筆；name、relation 必須非空且直接出現在該角色的 public_facts 中，kind 只接受 person 或 object，同一角色內的 kind＋name 不可重複。分配角色後，程式自動關聯該玩家 ID。若這是秘密親人或隱藏物品，不能寫在此處；應由初始私有問答建立，等角色真的公開說出才有機會登錄。
 
-遊戲中，LLM 可用 entity_mentions 附上公開人物／物件記錄。每筆包含 name、kind、player_id、relation、evidence、source_revision；name 和 relation 都須直接出現在 evidence，evidence 必須是對應公開發言的連續原文。每次最多八筆，可為空。若關聯玩家不是原句發言者，引用還須直接包含該玩家的公開姓名或 ID；否則不接受把第一人稱原句改掛到另一位玩家名下。來源可為本次公開陳述或先前的公開陳述，但不能是建角問答、追問、略過、私有看法或未來回合。有效記錄與操作一起通過驗證、存檔；不另呼叫抽取模型。之後的 LLM 也可引用真人或其他玩家先前已公開的原句，不需要讀取對方的私有資料。
+遊戲中，LLM 可用 entity_mentions 附上公開人物／物件記錄。relation 應逐字摘錄最短完整的關係片語，不寫整句動機、交易條件或事件摘要；目前仍保留 120 字驗證上限，沒有新增 6 字硬限制。僅提及核心人物或描述其行動不足以建立玩家關係；明確公開的關係仍可記錄。每筆包含 name、kind、player_id、relation、evidence、source_revision；name 和 relation 都須直接出現在 evidence，evidence 必須是對應公開發言的連續原文。每次最多八筆，可為空。若關聯玩家不是原句發言者，引用還須直接包含該玩家的公開姓名或 ID；否則不接受把第一人稱原句改掛到另一位玩家名下。來源可為本次公開陳述或先前的公開陳述，但不能是建角問答、追問、略過、私有看法或未來回合。有效記錄與操作一起通過驗證、存檔；不另呼叫抽取模型。之後的 LLM 也可引用真人或其他玩家先前已公開的原句，不需要讀取對方的私有資料。
 
 public_entity_ledger 是給模型閱讀的來源清單，與模型輸出的 entity_mentions 分開。speaker_id 是原句發言者，player_id 是被記錄的關聯玩家，兩者不一定相同。relation 是關聯，不一定表示所有權，例如同一人物可能同時是甲的親人、乙想救的人。同名項與多位玩家有關時標示 multiple_players，保留每項來源，不直接判定誰對誰錯、不讓新說法自動覆蓋舊說法。名字比對目前使用 kind＋完整名稱，沒有自動別名合併或物件轉移裁定。
 

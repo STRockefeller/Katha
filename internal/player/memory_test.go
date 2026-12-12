@@ -135,7 +135,12 @@ func TestInvalidOptionalCitationIsDroppedWithoutRegeneratingSpeech(t *testing.T)
 	raw["entity_mentions"] = []game.EntityMention{good, bad}
 	encoded, _ := json.Marshal(raw)
 	calls, warnings := 0, 0
-	m := player.Model{Scenario: e.Scenario(), State: e.Snapshot(), Config: llm.DefaultConfig(), OnMemoryWarning: func(string) { warnings++ }, Client: generator(func(_ context.Context, _ llm.Request) (llm.Result, error) {
+	var rejected []player.TraceEvent
+	m := player.Model{Scenario: e.Scenario(), State: e.Snapshot(), Config: llm.DefaultConfig(), Trace: func(e player.TraceEvent) {
+		if e.Kind == "memory_rejection" {
+			rejected = append(rejected, e)
+		}
+	}, OnMemoryWarning: func(string) { warnings++ }, Client: generator(func(_ context.Context, _ llm.Request) (llm.Result, error) {
 		calls++
 		return llm.Result{Content: string(encoded)}, nil
 	})}
@@ -145,6 +150,9 @@ func TestInvalidOptionalCitationIsDroppedWithoutRegeneratingSpeech(t *testing.T)
 	}
 	if calls != 1 || warnings != 1 || len(got.PublicEntities) != 1 || got.Text != c.Text {
 		t.Fatal("citation failure altered speech or triggered another call")
+	}
+	if len(rejected) != 1 || rejected[0].Code != "non_public_source" || rejected[0].Invocation == 0 || rejected[0].Command.PublicEntities[0] != bad {
+		t.Fatal("missing per-mention diagnostic", rejected)
 	}
 	got.ID = "kept"
 	if _, err = e.Apply(got); err != nil {

@@ -111,6 +111,9 @@ func (m Model) Act(ctx context.Context, v game.View) (accepted game.Command, act
 		for _, role := range m.Scenario.Roles {
 			if role.ID == p.RoleID {
 				public.Facts = role.PublicFacts
+				if public.Name == "" {
+					public.Name = role.Name
+				}
 				break
 			}
 		}
@@ -123,6 +126,9 @@ func (m Model) Act(ctx context.Context, v game.View) (accepted game.Command, act
 			for _, role := range m.Scenario.Roles {
 				if role.ID == p.RoleID {
 					v.Role = role
+					if own.Name == "" {
+						own.Name = role.Name
+					}
 					break
 				}
 			}
@@ -211,7 +217,7 @@ func (m Model) Act(ctx context.Context, v game.View) (accepted game.Command, act
 		OwnPersona     game.Persona        `json:"own_persona"`
 		IdentityAnchor any                 `json:"identity_anchor"`
 		TurnGuidance   string              `json:"turn_guidance"`
-	}{v.Revision, m.Scenario.Title, m.Scenario.Premise, seated, records, v.PlayerID, v.Phase, v.Prompt, v.Allowed, m.Scenario.Focus, contextPerspective, target, game.PublicKnowledge(m.Scenario, m.State), questioner, v.Role, own, persona, anchor, turnGuidance(v) + directiveGuidance(v)})
+	}{v.Revision, m.Scenario.Title, m.Scenario.Premise, seated, records, v.PlayerID, v.Phase, v.Prompt, v.Allowed, m.Scenario.Focus, contextPerspective, target, game.PublicKnowledge(m.Scenario, m.State), questioner, v.Role, own, persona, anchor, currentGuidance(v, options)})
 	if err != nil {
 		return empty, err
 	}
@@ -258,7 +264,7 @@ func (m Model) Act(ctx context.Context, v game.View) (accepted game.Command, act
 	out, problem := decodeOutput(result.Content)
 	command, actionErr := validateAction(out, v, m.Config.MaxOutputChars)
 	if actionErr == nil {
-		command = m.filterEntityMentions(command)
+		command = m.filterEntityMentions(command, emit)
 	}
 	var actionProblem *outputError
 	missingAskText := errors.As(actionErr, &actionProblem) && actionProblem.code == "empty_text" && actionProblem.repairable
@@ -289,7 +295,7 @@ func (m Model) Act(ctx context.Context, v game.View) (accepted game.Command, act
 		if out.Action != "" && actionErr != nil && !missingAskText {
 			return empty, actionErr
 		}
-		repairText := fmt.Sprintf("上一個輸出未接受：%s。依 system 的完整 JSON 範例修正一次，保留合法 action、text 與既有初始答案；只修正格式、依既有答案補齊 goal／boundary 或修正歸屬註記。不得改寫故事。", problem)
+		repairText := fmt.Sprintf("上一個輸出未接受：%s。依 system 的 output_contract 與階段格式範例修正一次，保留合法 action、text 與既有初始答案；只修正格式、依既有答案補齊 goal／boundary 或修正歸屬註記。不得改寫故事。", problem)
 		if missingAskText {
 			repairText = "你已選擇 action=ask，卻漏了 text。保留 action=ask，根據 follow_up_target 的公開回答與本回合追問方向，在 text 補上一句完整追問；不要重新回答原題、不要新增事件或虛構對方秘密，不要把問句放進 private_views 或 entity_mentions。保留已合法的其他欄位，只回傳一個完整 JSON 物件。"
 		}
@@ -323,7 +329,7 @@ func (m Model) Act(ctx context.Context, v game.View) (accepted game.Command, act
 			validation(command, err)
 			return empty, err
 		}
-		command = m.filterEntityMentions(command)
+		command = m.filterEntityMentions(command, emit)
 		if missingAskText && command.Action != game.Ask {
 			problem := outputProblem("repair_changed_action", "補齊追問不得改變原有 ask 操作", false)
 			validation(command, problem)
@@ -361,7 +367,7 @@ func messageBytes(messages []llm.Message) int {
 
 // An optional citation must never corrupt public memory or block otherwise
 // valid speech. Core Apply remains strict; only valid annotations reach it.
-func (m Model) filterEntityMentions(c game.Command) game.Command {
+func (m Model) filterEntityMentions(c game.Command, emit func(TraceEvent)) game.Command {
 	if len(c.PublicEntities) == 0 {
 		return c
 	}
@@ -373,13 +379,16 @@ func (m Model) filterEntityMentions(c game.Command) game.Command {
 		return c
 	}
 	for _, entry := range original {
-		if len(c.PublicEntities) >= 8 {
-			break
-		}
 		candidate := c
 		candidate.PublicEntities = []game.EntityMention{entry}
-		if game.ValidateMemory(candidate, m.State) == nil {
+		err := game.ValidateMemory(candidate, m.State)
+		if err == nil && len(c.PublicEntities) >= 8 {
+			err = &game.MemoryValidationError{Code: "mention_limit", Message: "at most eight public entity mentions per operation"}
+		}
+		if err == nil {
 			c.PublicEntities = append(c.PublicEntities, entry)
+		} else {
+			emit(TraceEvent{Kind: "memory_rejection", Status: "ignored", Code: game.MemoryErrorCode(err), Error: err.Error(), Command: commandForTrace(candidate)})
 		}
 	}
 	if dropped := len(original) - len(c.PublicEntities); dropped > 0 && m.OnMemoryWarning != nil {

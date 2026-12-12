@@ -106,7 +106,11 @@ type Engine struct {
 }
 
 func New(s Scenario, players []Player, seed int64) (*Engine, error) {
-	if err := s.Validate(); err != nil {
+	return newEngine(s, players, seed, true)
+}
+
+func newEngine(s Scenario, players []Player, seed int64, requireNames bool) (*Engine, error) {
+	if err := s.validate(requireNames); err != nil {
 		return nil, err
 	}
 	if len(players) < s.Players.Min || len(players) > s.Players.Max {
@@ -259,6 +263,9 @@ func (e *Engine) Apply(c Command) ([]Event, error) {
 		return bad(err.Error())
 	}
 	if c.Action == CreateCharacter {
+		if v.Role.Name != "" && c.Character.Name != v.Role.Name {
+			return bad("character name must match assigned scenario role")
+		}
 		if strings.TrimSpace(c.Character.Name) == "" || len(c.Character.Answers) != len(v.Role.Prompts) {
 			return bad("character requires a name and an answer per role prompt")
 		}

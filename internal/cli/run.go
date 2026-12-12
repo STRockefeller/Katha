@@ -378,7 +378,7 @@ func playWithClients(ctx context.Context, s *session.Session, t *terminal, path 
 				}
 			}
 			if v.Phase == game.FollowUp {
-				fmt.Fprintln(t.out, "獲得追問機會，可略過；方向：", map[string]string{"motivation": "質疑動機（不預設有罪）", "cost": "揭露代價", "contradiction": "檢視公開矛盾或尚未交代的取捨"}[d.QuestionDirection])
+				fmt.Fprintln(t.out, "獲得追問機會，可略過；唯一方向：", map[string]string{"motivation": "質疑動機（不預設有罪）", "cost": "揭露代價", "contradiction": "檢視公開矛盾（沒有值得問的矛盾就略過）"}[d.QuestionDirection])
 			}
 		}
 		if s.Backend(v.PlayerID) == session.Manual && v.Phase == game.Setup {

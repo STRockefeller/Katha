@@ -243,7 +243,7 @@ go run ./cmd/katha resume -save .tmp/identity-20261211/game-606.json
 
 發言者標示只補上引文歸屬，沒有用 LLM 改寫第三人稱摘要，也沒有把人物指控或主觀推測轉成客觀事實。原文完整保留。對照中只見有限改善；考慮目前模型反覆沿用相同敘事，已停止追加呼叫，沒有再跑多局直到偶然得到好結果。這批實驗不是完整遊戲品質評分。
 
-最後補強了相同單一指引在 system 與當前任務資料中的一致性，以及封存結局的程式測試。這些測試確認資料與流程，不宣稱語意改善。 另外用假玩家 seed 707 跑完六個一般回合，該種子產生四次追問機會，前兩個結局只顯示封存、最後一次共同揭露；這是無 API 的流程驗證，不是故事品質測試。抽選計畫可重算驗證、讀檔不重抽，尚未揭露的結局及其歸屬註記不進入公開上下文；磁碟寫入失敗時也不提前揭露。
+當時補強了相同單一指引在 system 與當前任務資料中的一致性（現已改為只在 user 尾端提供 turn_guidance），以及封存結局的程式測試。這些測試確認資料與流程，不宣稱語意改善。 另外用假玩家 seed 707 跑完六個一般回合，該種子產生四次追問機會，前兩個結局只顯示封存、最後一次共同揭露；這是無 API 的流程驗證，不是故事品質測試。抽選計畫可重算驗證、讀檔不重抽，尚未揭露的結局及其歸屬註記不進入公開上下文；磁碟寫入失敗時也不提前揭露。
 
 實驗請求、原始回應、結果與 probe 原始碼在忽略版控的 `.tmp/narrative-20261211/`，含本人私有資料，勿當公開故事分享。若想先降低輸出契約負擔，可在自己的劇本明設 private_views: false；若要測基調，再單獨加入 tones，避免一次改多項而看不出原因。
 
@@ -271,7 +271,7 @@ new 同樣支援這兩個參數；指定 -debug-log 即啟用，不必另外加 
 - validation：解析出的 action／text 候選、是否通過及錯誤 code，例如 empty_text。
 - operation_result：模型操作最後是否通過；這還不是存檔成功，需看後續 submit／committed。寫入失敗會有 save_failed，直接提交遭拒則有 submit_rejected。
 
-同一 invocation 的 attempt=2、purpose=format_repair 是原有的一次格式補正，不是 debug 額外呼叫。歸屬註記過濾另有 memory_warning。原始 body 用字串保存，即使回應不是合法 JSON 仍可記錄；查閱時需先解析外層 JSONL。
+同一 invocation 的 attempt=2、purpose=format_repair 是原有的一次格式補正，不是 debug 額外呼叫。歸屬註記過濾另有合計 memory_warning；model 的 memory_rejection 事件逐筆記錄候選註記、code 與原因，例如 relation_not_in_evidence、evidence_not_in_source、question_source、unnamed_associated_player。這些拒絕不阻擋合法正文，也不另呼叫模型補正註記。原始 body 用字串保存，即使回應不是合法 JSON 仍可記錄；查閱時需先解析外層 JSONL。
 
 例如只查看模型原始文字與驗證錯誤：
 
@@ -306,3 +306,12 @@ Get-Content logs/local-direct-01.jsonl | ForEach-Object {
 ```powershell
 go run ./cmd/katha resume -save saves/local-direct.json -debug
 ```
+
+
+## 固定姓名與提示整理（2026-12-12）
+
+新劇本每個 roles 項目必填 name，與位置標籤 title 分開；姓名由引擎、CLI、Fake 與 LLM 建角流程共同遵守。sample 與生成 preset 都提供固定姓名。缺少姓名的 YAML 必須補齊才能開新局；舊存檔保留原劇本、姓名與已接受故事，未完成建角的舊局維持舊取名流程。
+
+完整當回合任務只放在 user JSON 尾端 turn_guidance。system 前段是共用規則及輸出契約，後段才是動態階段範例；XML 格式使用 rules、output_contract 與 phase_example，不再重複 current_turn。追問維持唯一方向，沒有影響本人決定且符合方向的問題就 pass；reply 使用角色視角表述。關係註記要求最短完整原文片語，配合正反例，沒有新增 6 字硬限制。
+
+驗收需同時觀察有效關係是否保留、無效引用是否拒絕，不能只看 warning 歸零。固定前綴與去重可由請求結構確認，cache 命中率、token 用量與延遲仍須以相同情境的新模型 log 比較，不能由既有 miss 總量直接判定改善。

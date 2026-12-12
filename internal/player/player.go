@@ -25,7 +25,10 @@ func (Fake) Act(ctx context.Context, v game.View) (game.Command, error) {
 	switch v.Phase {
 	case game.Setup:
 		c.Action = game.CreateCharacter
-		c.Character.Name = "測試角色 " + v.PlayerID
+		c.Character.Name = v.Role.Name
+		if c.Character.Name == "" {
+			c.Character.Name = "測試角色 " + v.PlayerID
+		} // Legacy unfinished save.
 		c.Character.Goal = "帶著自己的行李平安回去"
 		c.Character.Boundary = "不把同伴獨自留在危險中"
 		for _, prompt := range v.Role.Prompts {
